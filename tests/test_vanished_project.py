@@ -421,10 +421,15 @@ def test_gate_cost_is_small(vanish):
 
     old, new = vanish
     opt_in.project_folder_gate("record_decision")
-    t0 = time.perf_counter()
-    for _ in range(200):
-        opt_in.project_folder_gate("record_decision")
-    per_call_ms = (time.perf_counter() - t0) / 200 * 1000
+    # Best of 5 rounds: a busy machine (a parallel test run) can stall one
+    # round; the gate's own cost is what the bound is about.
+    rounds = []
+    for _ in range(5):
+        t0 = time.perf_counter()
+        for _ in range(200):
+            opt_in.project_folder_gate("record_decision")
+        rounds.append((time.perf_counter() - t0) / 200 * 1000)
+    per_call_ms = min(rounds)
     assert per_call_ms < 1.0, f"gate costs {per_call_ms:.3f} ms per dispatch"
 
 

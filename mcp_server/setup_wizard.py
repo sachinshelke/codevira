@@ -895,7 +895,7 @@ def cmd_setup(
         try:
             from mcp_server.setup_daemon import daemon_mode_active
 
-            use_daemon = daemon_mode_active()
+            use_daemon = daemon_mode_active(project_root)
         except Exception:  # noqa: BLE001 - mode detection must never break setup
             use_daemon = False
 

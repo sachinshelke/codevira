@@ -384,7 +384,7 @@ def cmd_init() -> None:
         try:
             from mcp_server.setup_daemon import daemon_mode_active
 
-            use_daemon = daemon_mode_active()
+            use_daemon = daemon_mode_active(cwd)
         except Exception:  # noqa: BLE001 - mode detection must never break init
             use_daemon = False
     if not no_inject and use_daemon:

@@ -67,6 +67,11 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("CODEVIRA_HOME", str(cv))
+    # Per-test LaunchAgents folder: a fake agent from one test must not make
+    # the next one look opted in.
+    monkeypatch.setenv(
+        "CODEVIRA_LAUNCH_AGENTS_DIR", str(home / "Library" / "LaunchAgents")
+    )
     monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.delenv("CODEVIRA_WORKTREE_ISOLATED", raising=False)
     monkeypatch.delenv("CODEVIRA_INIT_PER_PROJECT", raising=False)
@@ -99,7 +104,11 @@ def env(tmp_path, monkeypatch):
 
 
 def _plist(e) -> Path:
-    p = e.home / "Library" / "LaunchAgents" / "com.codevira.daemon.plist"
+    """Install a (fake) launchd agent where the code looks for it: the suite's
+    own LaunchAgents folder (conftest), never the real one."""
+    from mcp_server.daemon_service import default_plist_path
+
+    p = default_plist_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("<plist/>")
     return p
@@ -176,6 +185,32 @@ class TestModeDetection:
         _switch(env, env.proj)
         sd.disable_daemon([env.proj])
         assert sd.daemon_mode_active() is False
+
+
+class TestPerProjectOptOut:
+    def test_a_project_switched_back_stays_on_stdio_on_init_rerun(
+        self, env, monkeypatch, capsys
+    ):
+        """`setup --no-daemon` in one project is an explicit opt-out: re-running
+        `init` there must not put it back on the daemon, even with the launchd
+        agent installed for the user's other projects."""
+        _plist(env)
+        _switch(env, env.proj)
+        sd.disable_daemon([env.proj])
+        assert sd.daemon_mode_active() is True  # the user is still opted in
+        assert sd.daemon_mode_active(env.proj) is False  # but not this project
+        rc, out, err = _run_cli(monkeypatch, capsys, env.proj, "init")
+        assert rc == 0, err
+        servers = _entries(env, env.proj)
+        assert servers and all(_is_stdio(v) for v in servers.values()), servers
+        assert "MCP mode: per-tool stdio" in out
+
+    def test_switching_it_on_again_is_honoured(self, env):
+        _plist(env)
+        _switch(env, env.proj)
+        sd.disable_daemon([env.proj])
+        _switch(env, env.proj)
+        assert sd.daemon_mode_active(env.proj) is True
 
 
 # ── init / setup in daemon mode ────────────────────────────────────────────

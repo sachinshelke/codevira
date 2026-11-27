@@ -1235,13 +1235,34 @@ def _run(
 # ---------------------------------------------------------------------------
 
 
-def daemon_mode_active() -> bool:
+def _reverted_explicitly(root: Path) -> bool:
+    """True when the LAST manifest record naming ``root`` says it was switched
+    back with ``setup --no-daemon``: that project opted out, keep it on stdio."""
+    key = str(Path(root).resolve())
+    state: bool | None = None
+    for recs in _load_manifest()["files"].values():
+        for r in recs if isinstance(recs, list) else []:
+            try:
+                if key in r["projects"]:
+                    state = key in r["reverted"]
+            except (KeyError, TypeError):
+                continue
+    return bool(state)
+
+
+def daemon_mode_active(root: Path | None = None) -> bool:
     """True when the user opted in to the shared daemon.
 
     Opt-in means the launchd agent is installed (``codevira daemon install``)
     OR a ``setup --daemon`` switch is on record and not yet reverted. A daemon
-    that merely happens to be running does NOT count.
+    that merely happens to be running does NOT count. With ``root``: a project
+    the user switched back with ``setup --no-daemon`` stays opted out.
     """
+    try:
+        if root is not None and _reverted_explicitly(root):
+            return False
+    except Exception:  # noqa: BLE001 - unreadable manifest: fall through
+        pass
     try:
         from mcp_server.daemon_service import default_plist_path
 

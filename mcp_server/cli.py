@@ -893,6 +893,19 @@ def main() -> None:
         help="TCP port on 127.0.0.1 (default: 7117; 0 picks a free port)",
     )
 
+    connect_parser = subparsers.add_parser(
+        "connect",
+        help="stdio bridge to the shared daemon (for tools that only run a command)",
+        description=(
+            "Speaks MCP over stdio and forwards every message to the shared "
+            "daemon with the bearer token and the project header. Used by "
+            "Claude Desktop; `codevira setup --daemon` wires it up."
+        ),
+    )
+    connect_parser.add_argument(
+        "--project", metavar="PATH", help="Project directory this connection serves"
+    )
+
     # register (v1.6: one-time global IDE registration)
     # setup (v2.0 — replaces register + folds in hooks + nudge files)
     setup_parser = subparsers.add_parser(
@@ -955,6 +968,32 @@ def main() -> None:
         "--no-mcp",
         action="store_true",
         help="Skip MCP server config injection (just hooks + nudge files)",
+    )
+    daemon_mode = setup_parser.add_mutually_exclusive_group()
+    daemon_mode.add_argument(
+        "--daemon",
+        dest="daemon_mode",
+        action="store_const",
+        const=True,
+        default=None,
+        help=(
+            "Point each detected AI tool at the shared codevira daemon instead "
+            "of its own stdio process (MCP entries only; backs up every file "
+            "first; combine with --dry-run to preview)"
+        ),
+    )
+    daemon_mode.add_argument(
+        "--no-daemon",
+        dest="daemon_mode",
+        action="store_const",
+        const=False,
+        help="Revert the MCP entries to per-tool stdio (undoes --daemon)",
+    )
+    setup_parser.add_argument(
+        "--all-projects",
+        action="store_true",
+        help="With --daemon/--no-daemon: act on every project already "
+        "registered with an AI tool, not just this one",
     )
 
     # v2.2.0+: `register` and `configure` deleted per 2026-05-22
@@ -1833,6 +1872,7 @@ def main() -> None:
         "setup",
         "engine",
         "daemon",  # no project of its own: it must never adopt its cwd
+        "connect",  # stdio bridge: stdout is the MCP channel, print nothing
         "uninstall",  # don't bootstrap state on our way to wiping it
     }
     if args.command and args.command not in _NO_HEAL_COMMANDS:
@@ -1942,6 +1982,18 @@ def main() -> None:
 
         only_ides_arg = getattr(args, "ide", None)
         only_ides_tuple = tuple(only_ides_arg) if only_ides_arg else None
+        if getattr(args, "daemon_mode", None) is not None:
+            from mcp_server.setup_daemon import cmd_setup_daemon
+
+            sys.exit(
+                cmd_setup_daemon(
+                    enable=bool(args.daemon_mode),
+                    dry_run=getattr(args, "dry_run", False),
+                    only_ides=only_ides_tuple,
+                    force=getattr(args, "force", False),
+                    all_projects=getattr(args, "all_projects", False),
+                )
+            )
         rc = cmd_setup(
             yes=getattr(args, "yes", False),
             dry_run=getattr(args, "dry_run", False),
@@ -2194,6 +2246,10 @@ def main() -> None:
         from mcp_server.cli_daemon import cmd_daemon
 
         sys.exit(cmd_daemon(args))
+    elif args.command == "connect":
+        from mcp_server.cli_connect import cmd_connect
+
+        sys.exit(cmd_connect(args))
     elif args.command == "memory":
         from mcp_server.cli_memory import cmd_memory
 

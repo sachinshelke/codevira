@@ -220,3 +220,67 @@ def loopback_port_free(port: int) -> bool:
         return False
     finally:
         s.close()
+
+
+# ---------------------------------------------------------------------------
+# Loopback client (the shared daemon). NOT egress: nothing leaves the machine.
+# ---------------------------------------------------------------------------
+
+#: The only addresses `open_loopback` will connect to. Kept separate from
+#: ALLOWED_HOSTS on purpose: that set is the list of EXTERNAL hosts and a
+#: test pins it to PyPI alone. Loopback is also not subject to
+#: CODEVIRA_NO_NETWORK (the daemon is local), but it can never reach anything
+#: else: any other host is refused before a socket is opened.
+LOOPBACK_HOSTS = frozenset({"127.0.0.1"})
+
+
+class LoopbackError(OSError):
+    """The daemon could not be reached (down, refused, timed out)."""
+
+
+class LoopbackHTTPError(LoopbackError):
+    """The daemon answered with an HTTP error status."""
+
+    def __init__(self, status: int, body: str) -> None:
+        super().__init__(f"HTTP {status}")
+        self.status = status
+        self.body = body
+
+
+def open_loopback(
+    url: str,
+    *,
+    data: bytes | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: float = DEFAULT_TIMEOUT_S,
+) -> Any:
+    """Open ``url`` (http on 127.0.0.1 only); POST when ``data`` is given.
+
+    Returns urllib's response (a context manager: ``.headers``, ``.read()``,
+    iterable by line). Raises ``LoopbackHTTPError`` for an HTTP error status
+    and ``LoopbackError`` for anything else, so callers need no network-client
+    imports of their own.
+    """
+    if not url.startswith("http://") or _host_of(url) not in LOOPBACK_HOSTS:
+        raise LoopbackError(f"refused: {url!r} is not a loopback (127.0.0.1) URL")
+    from urllib.error import HTTPError
+    from urllib.request import ProxyHandler, Request, build_opener
+
+    req = Request(
+        url,
+        data=data,
+        method="POST" if data is not None else "GET",
+        headers=headers or {},
+    )
+    try:
+        # No proxies: an HTTP(S)_PROXY in the environment would otherwise
+        # receive the request, Bearer token included.
+        return build_opener(ProxyHandler({})).open(req, timeout=timeout)
+    except HTTPError as exc:
+        try:
+            body = exc.read(MAX_RESPONSE_BYTES).decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            body = ""
+        raise LoopbackHTTPError(exc.code, body) from exc
+    except (OSError, ValueError) as exc:
+        raise LoopbackError(str(exc)) from exc

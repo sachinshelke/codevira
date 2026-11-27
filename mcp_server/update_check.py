@@ -36,7 +36,7 @@ from pathlib import Path
 #            detached subprocess per server boot is unwanted.
 #   engine — the lifecycle-hook hot path (fires on every tool call).
 #   None   — bare `codevira` prints help; keep it clean.
-_SKIP_COMMANDS = frozenset({"serve", "daemon", "engine", None})
+_SKIP_COMMANDS = frozenset({"serve", "daemon", "connect", "engine", None})
 
 _CACHE_TTL_S = 24 * 3600.0
 _FETCH_TIMEOUT_S = 5.0

@@ -54,6 +54,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("CODEVIRA_HOME", str(cvhome))
+    monkeypatch.delenv("CODEX_HOME", raising=False)  # never aim at a real ~/.codex
     from mcp_server import paths
 
     monkeypatch.setattr(paths, "get_global_home", lambda: cvhome)
@@ -279,14 +280,330 @@ def test_antigravity_key_matches_the_stdio_writer(env, monkeypatch):
     assert written == [sd._antigravity_key(str(p))]
 
 
-def test_codex_is_not_touched(env, monkeypatch):
+# ── Codex (TOML, edited as text) ───────────────────────────────────────────
+
+
+def _codex_before(e) -> str:
+    return f'''# Codex CLI config -- hand edited, keep my comments
+model = "gpt-5-codex"
+approval_policy = "on-request"   # trailing comment stays
+
+[profiles.fast]
+model = "gpt-5-mini"
+
+# --- MCP servers ---
+[mcp_servers.figma]
+url = "https://mcp.figma.com/mcp"
+bearer_token_env_var = "FIGMA_OAUTH_TOKEN"
+http_headers = {{ "X-Figma-Region" = "us-east-1" }}
+
+# codevira for proj (stdio, set up by `codevira setup`)
+[mcp_servers.codevira-proj]
+command = "{CMD}"
+args = ["--project-dir", "{e.proj}"]
+tool_timeout_sec = 90
+
+[mcp_servers.codevira-proj.env]
+CODEVIRA_IDE = "codex"
+
+[mcp_servers.codevira-other]
+command = "{CMD}"
+args = ["--project-dir", "{e.other}"]
+
+[mcp_servers.docs]
+command = "npx"
+args = [
+  "-y",
+  "docs-mcp",
+]
+instructions = """
+a [mcp_servers.fake] line inside a string
+"""
+
+[projects."{e.proj}"]
+trust_level = "trusted"
+'''
+
+
+def _codex_setup(e, monkeypatch, text=None):
     _detect(monkeypatch, "codex")
-    cfg = env.home / ".codex" / "config.toml"
-    cfg.parent.mkdir()
-    cfg.write_text('[mcp_servers.codevira]\ncommand = "codevira"\n')
+    cfg = e.home / ".codex" / "config.toml"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(text if text is not None else _codex_before(e), encoding="utf-8")
+    return cfg
+
+
+def _toml(path):
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # Python 3.10
+        import tomli as tomllib
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def _codex_daemon_block(e, name="codevira-proj"):
+    return (
+        f"[mcp_servers.{name}]\n"
+        f'url = "{URL}"\n'
+        f'http_headers = {{ "Authorization" = "Bearer {TOKEN}", '
+        f'"X-Codevira-Project" = "{e.proj}" }}\n'
+    )
+
+
+def test_codex_entry_replaces_only_its_own_table(env, monkeypatch):
+    cfg = _codex_setup(env, monkeypatch)
+    before = cfg.read_text()
     results, _ = _run(True, [env.proj])
-    assert results == []
-    assert cfg.read_text() == '[mcp_servers.codevira]\ncommand = "codevira"\n'
+    assert [r.status for r in results] == ["written"]
+    after = cfg.read_text()
+    old_block = (
+        "[mcp_servers.codevira-proj]\n"
+        f'command = "{CMD}"\n'
+        f'args = ["--project-dir", "{env.proj}"]\n'
+        "tool_timeout_sec = 90\n\n"
+        "[mcp_servers.codevira-proj.env]\n"
+        'CODEVIRA_IDE = "codex"\n'
+    )
+    assert old_block in before
+    # every other byte is unchanged: swapping the block back gives the original
+    assert after.replace(_codex_daemon_block(env), old_block) == before
+    t = _toml(cfg)["mcp_servers"]
+    assert t["codevira-proj"] == {
+        "url": URL,
+        "http_headers": {
+            "Authorization": f"Bearer {TOKEN}",
+            "X-Codevira-Project": str(env.proj),
+        },
+    }
+    assert t["codevira-other"]["args"] == ["--project-dir", str(env.other)]
+    assert t["figma"]["http_headers"] == {"X-Figma-Region": "us-east-1"}
+    assert "fake" not in t and "a [mcp_servers.fake]" in t["docs"]["instructions"]
+
+
+def test_codex_new_entry_is_appended_and_named_by_slug(env, monkeypatch):
+    start = 'model = "x"\n[mcp_servers.a]\ncommand = "a"\n'
+    cfg = _codex_setup(env, monkeypatch, start)
+    _run(True, [env.proj])
+    assert cfg.read_text() == start + "\n" + _codex_daemon_block(env)
+
+
+def test_codex_file_is_created_when_codex_is_installed_but_has_no_config(
+    env, monkeypatch
+):
+    _detect(monkeypatch, "codex")
+    (env.home / ".codex").mkdir()
+    results, _ = _run(True, [env.proj])
+    cfg = env.home / ".codex" / "config.toml"
+    assert results[0].status == "written" and results[0].backup is None
+    assert cfg.read_text() == _codex_daemon_block(env)
+    _run(False, [env.proj])
+    assert not cfg.exists()  # we created it, so we remove it
+
+
+def test_codex_not_installed_creates_nothing(env, monkeypatch):
+    _detect(monkeypatch, "codex")  # e.g. only an AGENTS.md was found
+    monkeypatch.setattr("shutil.which", lambda *_: None)
+    results, notes = _run(True, [env.proj])
+    assert results == [] and any("Codex" in n for n in notes)
+    assert not (env.home / ".codex").exists()
+
+
+def test_codex_round_trip_restores_original_bytes(env, monkeypatch):
+    cfg = _codex_setup(env, monkeypatch)
+    original = cfg.read_bytes()
+    _run(True, [env.proj])
+    assert cfg.read_bytes() != original
+    results, _ = _run(False, [env.proj])
+    assert results[0].status == "written"
+    assert cfg.read_bytes() == original
+
+
+def test_codex_round_trip_with_crlf_and_no_trailing_newline(env, monkeypatch):
+    text = _codex_before(env).replace("\n", "\r\n").rstrip("\r\n")
+    cfg = _codex_setup(env, monkeypatch, "")
+    cfg.write_bytes(text.encode())
+    _run(True, [env.proj])
+    raw = cfg.read_bytes()
+    assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+    _toml(cfg)
+    _run(False, [env.proj])
+    assert cfg.read_bytes() == text.encode()
+
+
+def test_codex_idempotent(env, monkeypatch):
+    cfg = _codex_setup(env, monkeypatch)
+    _run(True, [env.proj])
+    snap = cfg.read_bytes()
+    nb = len(list((env.cv / "backups" / "client-configs").iterdir()))
+    results, _ = _run(True, [env.proj])
+    assert [r.status for r in results] == ["unchanged"]
+    assert cfg.read_bytes() == snap
+    assert len(list((env.cv / "backups" / "client-configs").iterdir())) == nb
+
+
+def test_codex_backup_holds_original_and_is_made_before_write(env, monkeypatch):
+    cfg = _codex_setup(env, monkeypatch)
+    original = cfg.read_bytes()
+    seen = {}
+    real = sd._write_atomic
+
+    def spy(path, text, mode):
+        backups = list((env.cv / "backups" / "client-configs").iterdir())
+        seen["at_write"] = [b.read_bytes() for b in backups]
+        real(path, text, mode)
+
+    monkeypatch.setattr(sd, "_write_atomic", spy)
+    results, _ = _run(True, [env.proj])
+    assert seen["at_write"] == [original]
+    b = Path(results[0].backup)
+    assert b.parent == env.cv / "backups" / "client-configs"
+    assert b.read_bytes() == original
+
+
+def test_codex_revert_after_user_edit_only_touches_our_table(env, monkeypatch):
+    cfg = _codex_setup(env, monkeypatch)
+    _run(True, [env.proj])
+    edited = cfg.read_text().replace("gpt-5-codex", "gpt-6") + "\n[extra]\nk = 1\n"
+    cfg.write_text(edited)
+    results, _ = _run(False, [env.proj])
+    assert results[0].status == "written" and results[0].detail == "reverted entries"
+    t = _toml(cfg)
+    assert t["model"] == "gpt-6" and t["extra"] == {"k": 1}
+    assert t["mcp_servers"]["codevira-proj"] == {
+        "command": CMD,
+        "args": ["--project-dir", str(env.proj)],
+        "tool_timeout_sec": 90,
+        "env": {"CODEVIRA_IDE": "codex"},
+    }
+    assert "# --- MCP servers ---" in cfg.read_text()
+
+
+def test_codex_revert_without_a_manifest_writes_a_stdio_entry(env, monkeypatch):
+    cfg = _codex_setup(env, monkeypatch)
+    _run(True, [env.proj])
+    (env.cv / "daemon" / "client-configs.json").unlink()
+    _run(False, [env.proj])
+    e = _toml(cfg)["mcp_servers"]["codevira-proj"]
+    assert e["command"] == CMD and e["args"] == ["--project-dir", str(env.proj)]
+    assert e["env"] == {"CODEVIRA_IDE": "codex"} and "url" not in e
+
+
+def test_codex_one_table_per_project_and_each_reverts_alone(env, monkeypatch):
+    cfg = _codex_setup(env, monkeypatch)
+    original = cfg.read_bytes()
+    _run(True, [env.proj, env.other])
+    t = _toml(cfg)["mcp_servers"]
+    assert t["codevira-other"]["http_headers"]["X-Codevira-Project"] == str(env.other)
+    assert t["codevira-proj"]["http_headers"]["X-Codevira-Project"] == str(env.proj)
+    _run(False, [env.proj])
+    t = _toml(cfg)["mcp_servers"]
+    assert "url" not in t["codevira-proj"] and "url" in t["codevira-other"]
+    _run(False, [env.other])
+    assert cfg.read_bytes() == original
+
+
+def test_codex_dry_run_writes_nothing_and_redacts(env, monkeypatch, capsys):
+    cfg = _codex_setup(env, monkeypatch)
+    (env.cv / "daemon" / "token").unlink()
+    snap = cfg.read_bytes()
+    results, _ = _run(True, [env.proj], dry_run=True)
+    assert [r.status for r in results] == ["planned"]
+    assert cfg.read_bytes() == snap
+    assert not (env.cv / "backups").exists()
+    assert not (env.cv / "daemon" / "token").exists()
+    assert not (env.cv / "daemon" / "client-configs.json").exists()
+    monkeypatch.chdir(env.proj)
+    from mcp_server import paths
+
+    monkeypatch.setattr(paths, "get_project_root", lambda: env.proj)
+    assert sd.cmd_setup_daemon(enable=True, dry_run=True) == 0
+    out = capsys.readouterr().out
+    assert "mcp_servers.codevira-proj" in out and "Bearer ***" in out
+    assert TOKEN not in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "model = [unterminated\n",  # not TOML at all
+        'mcp_servers = { codevira-proj = { command = "x" } }\n',  # inline table
+        '[mcp_servers]\ncodevira-proj = { command = "x" }\n',  # inline in table
+        '[mcp_servers]\ncodevira-proj.command = "x"\n',  # dotted keys
+        '[[mcp_servers.codevira-proj]]\ncommand = "x"\n',  # array of tables
+        '[mcp_servers.codevira-proj]\ncommand = "x"\n[other]\nk = 1\n'
+        '[mcp_servers.codevira-proj.env]\nA = "b"\n',  # interleaved
+        'mcp_servers = { a = { command = "x" } }\n',  # inline parent, new entry
+    ],
+)
+def test_codex_ambiguous_config_is_refused_untouched(env, monkeypatch, text):
+    cfg = _codex_setup(env, monkeypatch, text)
+    _detect(monkeypatch, "codex", "cursor")
+    cursor = env.home / ".cursor" / "mcp.json"
+    _w(cursor, {"mcpServers": {}})
+    results, _ = _run(True, [env.proj])
+    st = _status(results)
+    assert st[("codex", str(cfg))] == "refused"
+    assert cfg.read_text() == text
+    assert st[("cursor", str(cursor))] == "written"  # the rest proceeds
+    assert str(cfg) not in _manifest(env)["files"]
+    assert not any(
+        b.name.endswith("config.toml")
+        for b in (env.cv / "backups" / "client-configs").iterdir()
+    )
+
+
+def test_codex_token_only_in_user_level_file_with_mode_0600(env, monkeypatch):
+    cfg = _codex_setup(env, monkeypatch)
+    cfg.chmod(0o644)
+    project_codex = env.proj / ".codex" / "config.toml"
+    project_codex.parent.mkdir()
+    project_codex.write_text('model = "p"\n')
+    _run(True, [env.proj])
+    assert TOKEN in cfg.read_text() and (cfg.stat().st_mode & 0o777) == 0o600
+    assert project_codex.read_text() == 'model = "p"\n'
+    leaked = [
+        str(f)
+        for f in env.proj.rglob("*")
+        if f.is_file() and TOKEN in f.read_text(errors="replace")
+    ]
+    assert leaked == []
+
+
+def test_codex_honours_codex_home(env, monkeypatch):
+    _detect(monkeypatch, "codex")
+    alt = env.tmp / "alt-codex"
+    alt.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(alt))
+    _run(True, [env.proj])
+    assert (alt / "config.toml").read_text() == _codex_daemon_block(env)
+    assert not (env.home / ".codex").exists()
+
+
+def test_codex_reuses_an_existing_entry_name_for_the_project(env, monkeypatch):
+    text = (
+        "[mcp_servers.codevira-memory]\n"
+        f'command = "{CMD}"\n'
+        f'args = ["--project-dir", "{env.proj}"]\n'
+    )
+    cfg = _codex_setup(env, monkeypatch, text)
+    _run(True, [env.proj])
+    t = _toml(cfg)["mcp_servers"]
+    assert list(t) == ["codevira-memory"] and t["codevira-memory"]["url"] == URL
+
+
+def test_real_home_guard_fingerprints_codex_entries(tmp_path):
+    sys.path.insert(0, str(Path(__file__).parent))
+    from _real_home_guard import fingerprint
+
+    home = tmp_path / "h"
+    cfg = home / ".codex" / "config.toml"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text('model = "a"\n[mcp_servers.x]\ncommand = "x"\n')
+    base = fingerprint(home)
+    cfg.write_text('model = "b"\n[mcp_servers.x]\ncommand = "y"\n')
+    assert fingerprint(home) == base  # unrelated churn: no alarm
+    cfg.write_text(cfg.read_text() + '[mcp_servers.codevira-p]\nurl = "u"\n')
+    assert fingerprint(home) != base  # a leaked codevira entry: alarm
 
 
 # ── idempotency / backups / round trip ─────────────────────────────────────

@@ -122,11 +122,17 @@ reloads: a 4.2.0 server still running keeps the old behaviour.
   new code. Its log (`~/.codevira/logs/daemon.log`) is capped at 10 MB with
   two older copies kept.
 - **`codevira setup --daemon` / `--no-daemon`** switch Claude Code, Cursor,
-  Antigravity and Claude Desktop between their own codevira process and the
+  Antigravity, Claude Desktop and Codex between their own codevira process and the
   shared one. Every file is backed up first and checked after writing; the
   token is written only to user-level config files (0600), never to files in
   the project. `--no-daemon` restores the original bytes when the file is
-  unchanged since. `--dry-run` shows the plan. Codex is not switched yet.
+  unchanged since. `--dry-run` shows the plan. Codex gets one
+  `[mcp_servers.<name>]` table per project in `~/.codex/config.toml` (or
+  `$CODEX_HOME`); only that table is replaced as text, so your comments and
+  every other line stay byte for byte. The token goes only into that user-level
+  file, never into a project `.codex/config.toml`. A config that cannot be
+  edited unambiguously (invalid TOML, the server defined as an inline table or
+  with dotted keys) is left untouched.
 - **`codevira connect --project <path>`**: a small stdio bridge to the shared
   daemon for clients that can only launch a command (Claude Desktop). It starts
   the daemon if needed and reports a daemon that is down as an error instead of

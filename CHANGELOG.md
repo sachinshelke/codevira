@@ -7,36 +7,6 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [Unreleased]
-
-### Changed
-
-- **Saving a file no longer rebuilds the whole graph.** The watcher's reindex
-  re-parsed every file and wrote about 18,000 single-row transactions, roughly
-  4 to 10 seconds of CPU per save. It now re-parses only the files whose
-  content changed, deletes the rows of files that are gone, and recomputes just
-  the edges that depend on them (calls resolve by name across files; imports
-  resolve against which files exist), all in ONE transaction. File hashes are
-  still stored only after that transaction commits. The result is identical to
-  a full rebuild; a randomized oracle test checks that after every pass.
-- `index --full` now stores file hashes too, so the first incremental pass
-  after it no longer re-parses everything.
-- Call edges now resolve a name to the lowest-id symbol of that name, so the
-  graph no longer depends on file iteration order.
-
-### Fixed
-
-- **Worktrees and nested checkouts are no longer indexed.** `.claude/worktrees`,
-  `.worktrees` and any sub-directory with its own `.git` (a file or a
-  directory) are pruned by every walker that enumerates project source, through
-  one shared matcher (`indexer/exclusions.py`). On one project 92% of the index
-  was worktree copies. The next index pass purges rows already indexed from
-  those paths.
-- Skip-directory names were matched against the whole absolute path, so a
-  project living under a folder named `build` or `Library` indexed nothing. They
-  are matched below the project root now.
-
-
 ## [4.3.0] — 2026-11-27
 
 **Upgrade: this release stops codevira losing memory without telling you.**
@@ -45,6 +15,13 @@ it was given since 2.2.0 while answering "logged", and renaming a project folder
 could split its memory in two or swap its roadmap for a placeholder. It also
 fixes the file watcher that piled up threads and kept the CPU busy
 ([#19](https://github.com/sachinshelke/codevira/issues/19)).
+
+**New, opt-in: one shared Codevira for every agent and project.** Instead of one
+codevira process per agent per project, `codevira daemon install` runs a single
+local process and `codevira setup --daemon` points your AI tools at it. Every
+request names its project, so memory still lands in the right place; a request
+that names none is refused and writes nothing. `codevira setup --no-daemon`
+puts your tools back exactly as they were. Nothing changes unless you run it.
 
 **What upgrading does not repair.** Session-log content dropped before this
 release is gone. A project renamed *before* you upgrade keeps its old roadmap
@@ -129,8 +106,58 @@ reloads: a 4.2.0 server still running keeps the old behaviour.
 
 ### Added
 
+- **`codevira daemon`: one local process serves every agent and project.**
+  `run`, `start`, `stop`, `restart`, `status [--json]`, `install`/`uninstall`
+  (macOS launchd agent `com.codevira.daemon`, restarts on crash), `token` and
+  `rotate-token` (takes effect without a restart). It listens on 127.0.0.1 only,
+  requires the Bearer token in `~/.codevira/daemon/token` (0600), and refuses
+  any Host or Origin that is not localhost (403). The project comes from the
+  `X-Codevira-Project` header (or `?project=`) on every request; there is no
+  fallback to the daemon's own folder. Background work (indexing, watchers,
+  refreshes) keeps the project that started it, each project gets its own
+  watcher only while it is in use (stops after 15 idle minutes), and a slow
+  call no longer stalls the others. `X-Codevira-Session` keeps each agent's
+  session log separate. `start` replaces a daemon left running from an older
+  version.
+- **`codevira setup --daemon` / `--no-daemon`** switch Claude Code, Cursor,
+  Antigravity and Claude Desktop between their own codevira process and the
+  shared one. Every file is backed up first and checked after writing; the
+  token is written only to user-level config files (0600), never to files in
+  the project. `--no-daemon` restores the original bytes when the file is
+  unchanged since. `--dry-run` shows the plan. Codex is not switched yet.
+- **`codevira connect --project <path>`**: a small stdio bridge to the shared
+  daemon for clients that can only launch a command (Claude Desktop). It starts
+  the daemon if needed and reports a daemon that is down as an error instead of
+  hanging.
 - A decision in `write_session_log` may carry the `id` of one already recorded.
   The response reports `decision_ids`, how much was `stored`, and `warnings`.
+
+### Changed — saving a file is about 30x cheaper
+
+- **Saving a file no longer rebuilds the whole graph.** The watcher's reindex
+  re-parsed every file and wrote about 18,000 single-row transactions, roughly
+  4 to 10 seconds of CPU per save. It now re-parses only the files whose
+  content changed, deletes the rows of files that are gone, and recomputes just
+  the edges that depend on them (calls resolve by name across files; imports
+  resolve against which files exist), all in ONE transaction. File hashes are
+  still stored only after that transaction commits. The result is identical to
+  a full rebuild; a randomized oracle test checks that after every pass.
+- `index --full` now stores file hashes too, so the first incremental pass
+  after it no longer re-parses everything.
+- Call edges now resolve a name to the lowest-id symbol of that name, so the
+  graph no longer depends on file iteration order.
+
+### Fixed — worktrees are no longer indexed
+
+- **Worktrees and nested checkouts are no longer indexed.** `.claude/worktrees`,
+  `.worktrees` and any sub-directory with its own `.git` (a file or a
+  directory) are pruned by every walker that enumerates project source, through
+  one shared matcher (`indexer/exclusions.py`). On one project 92% of the index
+  was worktree copies. The next index pass purges rows already indexed from
+  those paths.
+- Skip-directory names were matched against the whole absolute path, so a
+  project living under a folder named `build` or `Library` indexed nothing. They
+  are matched below the project root now.
 
 ### Doctor can see the registry (C13)
 

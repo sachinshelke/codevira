@@ -504,6 +504,25 @@ corrupt-JSONL graceful degradation, and read-only-directory hostility). See
 
 </details>
 
+### One shared Codevira for many agents (optional)
+
+By default each AI tool starts its own codevira process for each project. With
+many agents, worktrees and projects open at once that adds up. Switch to one
+shared local process instead:
+
+```bash
+codevira daemon install     # macOS: start at login, restart on crash
+codevira setup --daemon     # point this project's AI tools at it
+codevira daemon status
+codevira setup --no-daemon  # undo: tools go back exactly as they were
+```
+
+Each request carries its project (`X-Codevira-Project`), so memory still lands
+in the right project; a request without one is refused and writes nothing. The
+daemon listens on 127.0.0.1 only and needs the token in
+`~/.codevira/daemon/token`. Claude Desktop connects through
+`codevira connect --project <path>`. Codex is not switched yet.
+
 ---
 
 ## Upgrading & troubleshooting

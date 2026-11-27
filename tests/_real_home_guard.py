@@ -67,11 +67,40 @@ def _codevira_entries(path: Path) -> object:
     return out
 
 
+def _codex_files(home: Path) -> list[Path]:
+    files = [home / ".codex" / "config.toml"]
+    alt = os.environ.get("CODEX_HOME")
+    if alt:
+        files.append(Path(alt) / "config.toml")
+    return files
+
+
+def _codex_entries(path: Path) -> object:
+    """Read-only: every ``codevira*`` table of a Codex config.toml."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    try:
+        from mcp_server.codex_toml import server_entries
+
+        return {
+            k: v
+            for k, v in server_entries(text).items()
+            if k == "codevira" or k.startswith("codevira-")
+        }
+    except Exception:
+        # unparseable: fall back to every line that mentions codevira
+        return sorted(ln for ln in text.splitlines() if "codevira" in ln)
+
+
 def fingerprint(home: Path | None = None) -> str:
     home = home or real_home()
     snap: dict[str, object] = {}
     for f in _config_files(home):
         snap[str(f)] = _codevira_entries(f)
+    for f in _codex_files(home):
+        snap[str(f)] = _codex_entries(f)
     backups = home / ".codevira" / "backups" / "client-configs"
     snap["backups"] = (
         sorted(p.name for p in backups.iterdir()) if backups.is_dir() else []

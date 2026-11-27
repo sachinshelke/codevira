@@ -521,7 +521,8 @@ Each request carries its project (`X-Codevira-Project`), so memory still lands
 in the right project; a request without one is refused and writes nothing. The
 daemon listens on 127.0.0.1 only and needs the token in
 `~/.codevira/daemon/token`. Claude Desktop connects through
-`codevira connect --project <path>`. Codex is not switched yet.
+`codevira connect --project <path>`. Codex gets a `[mcp_servers.<name>]` table
+in `~/.codex/config.toml`; only that table changes, the rest of the file is kept as is.
 
 ---
 

@@ -21,9 +21,13 @@ config must carry it):
                  {"serverUrl":..,"headers":{Authorization, X-Codevira-Project:<root>}}
   Claude Desktop claude_desktop_config.json  mcpServers[<name>]  (stdio only)
                  {"command":<codevira>,"args":["connect","--project",<root>]}
-  Codex          NOT wired: codevira has no Codex MCP writer today (tier-2,
-                 AGENTS.md only) and its TOML cannot be round-tripped with the
-                 stdlib. It keeps whatever it has.
+  Codex          $CODEX_HOME or ~/.codex/config.toml  [mcp_servers.<name>]
+                 url = ..., http_headers = { Authorization, X-Codevira-Project:<root> }
+                 One table per project (Codex has no workspace-folder variable).
+                 TOML has no stdlib writer, so only that table (and its
+                 ``.env`` sub-table) is replaced, as TEXT, and every other byte
+                 of the file is left alone (see ``codex_toml``). The USER-level
+                 file only: a project ``.codex/config.toml`` is never written.
 
 Token policy. The bearer token is a secret, so it is written ONLY into
 user-level files under $HOME (``~/.claude.json``, ``~/.cursor/mcp.json``,
@@ -47,6 +51,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -56,16 +61,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from mcp_server import codex_toml
 from mcp_server import ide_inject as _ide
 
-CLIENTS = ("claude", "cursor", "antigravity", "claude_desktop")
+CLIENTS = ("claude", "cursor", "antigravity", "claude_desktop", "codex")
 _LABELS = {
     "claude": "Claude Code",
     "cursor": "Cursor",
     "antigravity": "Antigravity",
     "claude_desktop": "Claude Desktop",
+    "codex": "Codex",
 }
-_SECRET_RE = re.compile(r"(Bearer )\S+")
+_SECRET_RE = re.compile(r"(Bearer )[^\s\"]+")
 
 
 class ConfigRefused(Exception):
@@ -99,11 +106,12 @@ def _entry_project(entry: Any) -> str | None:
     """The project a codevira entry (either form) is pinned to, if any."""
     if not isinstance(entry, dict):
         return None
-    hdrs = entry.get("headers")
-    if isinstance(hdrs, dict):
-        v = hdrs.get("X-Codevira-Project")
-        if isinstance(v, str):
-            return v
+    for hkey in ("headers", "http_headers"):  # JSON clients / Codex TOML
+        hdrs = entry.get(hkey)
+        if isinstance(hdrs, dict):
+            v = hdrs.get("X-Codevira-Project")
+            if isinstance(v, str):
+                return v
     args = entry.get("args")
     if isinstance(args, list):
         for flag in ("--project-dir", "--project"):
@@ -281,6 +289,13 @@ class Ctx:
             "args": [*pre, "connect", "--project", root],
             "env": {"CODEVIRA_IDE": "claude_desktop"},
         }
+
+    def codex_block(self, name: str, root: str) -> str:
+        return codex_toml.render_http_block(name, self.url, self.headers(root))
+
+    def codex_stdio_block(self, name: str, root: str) -> str:
+        e = self.stdio(root, "codex")
+        return codex_toml.render_stdio_block(name, e["command"], e["args"], e["env"])
 
     # stdio forms used when --no-daemon has no recorded original to restore
     def stdio(self, root: str, ide: str) -> dict:
@@ -463,11 +478,55 @@ def _desktop_surfaces(root: str, ctx: Ctx) -> list[Surface]:
     return [Surface("claude_desktop", path, root, apply, revert)]
 
 
-_BUILDERS = {
+def _codex_config_path() -> Path:
+    """The USER-level Codex config. Never a project ``.codex/config.toml``."""
+    home = os.environ.get("CODEX_HOME")
+    base = Path(home) if home else Path.home() / ".codex"
+    return base / "config.toml"
+
+
+@dataclass
+class TomlSurface:
+    """One ``[mcp_servers.<name>]`` table in a TOML file (Codex)."""
+
+    client: str
+    path: Path
+    project: str
+    name: str
+    block: str  # the daemon-form table
+    stdio_block: str  # what --no-daemon writes when it has no recorded original
+    carries_token: bool = True
+    project_level: bool = False
+    requested_by: str = ""
+
+
+def _codex_surfaces(root: str, ctx: Ctx) -> list[TomlSurface]:
+    from mcp_server.register_all import slug
+
+    path = _codex_config_path()
+    try:
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    name = _pinned_key(codex_toml.server_entries(text), root, slug(root))
+    return [
+        TomlSurface(
+            "codex",
+            path,
+            root,
+            name,
+            ctx.codex_block(name, root),
+            ctx.codex_stdio_block(name, root),
+        )
+    ]
+
+
+_BUILDERS: dict[str, Callable[[str, Ctx], list[Any]]] = {
     "claude": _claude_surfaces,
     "cursor": _cursor_surfaces,
     "antigravity": _antigravity_surfaces,
     "claude_desktop": _desktop_surfaces,
+    "codex": _codex_surfaces,
 }
 
 
@@ -514,8 +573,8 @@ def _file_mode(path: Path, token: bool) -> int | None:
         return None
 
 
-def _group(surfaces: list[Surface]) -> dict[Path, list[Surface]]:
-    g: dict[Path, list[Surface]] = {}
+def _group(surfaces: list[Any]) -> dict[Path, list[Any]]:
+    g: dict[Path, list[Any]] = {}
     for s in surfaces:
         g.setdefault(s.path, []).append(s)
     return g
@@ -593,6 +652,137 @@ def _apply_files(
     return results
 
 
+def _read_text_strict(path: Path) -> tuple[str | None, bytes | None]:
+    """(text, raw). ``(None, None)`` = absent. Refuses unreadable / non-UTF-8."""
+    if not path.exists():
+        return None, None
+    try:
+        raw = path.read_bytes()
+        return raw.decode("utf-8"), raw
+    except (OSError, UnicodeDecodeError) as e:
+        raise ConfigRefused(f"cannot read {path} as UTF-8: {e}") from e
+
+
+def _toml_change(
+    key: str, original: str | None, new: str | None, project: str, sep: bool = False
+) -> dict:
+    return {
+        "kind": "toml",
+        "project": project,
+        "key": key,
+        "original_text": original,
+        "new_text": new,
+        "sep": sep,
+    }
+
+
+def _write_toml(
+    path: Path, text: str, raw: bytes | None, token: bool
+) -> tuple[Path | None, str | None]:
+    """Backup, atomic write, verify. Returns (backup, error)."""
+    backup: Path | None = None
+    try:
+        if path.is_file():
+            backup = _backup_file(path)
+        _write_atomic(path, text, _file_mode(path, token))
+        if path.read_bytes() != text.encode("utf-8"):
+            raise OSError("post-write verification failed")
+        codex_toml.parse(text)
+    except (OSError, codex_toml.TomlEditRefused) as e:
+        if backup is not None:
+            shutil.copy2(backup, path)
+        elif raw is None and path.exists():
+            path.unlink()
+        return backup, str(e)
+    return backup, None
+
+
+def _apply_toml_file(
+    path: Path,
+    surfs: list[TomlSurface],
+    manifest: dict | None,
+    *,
+    dry_run: bool,
+) -> FileResult:
+    client = surfs[0].client
+    try:
+        text, raw = _read_text_strict(path)
+        work = text or ""
+        if text is not None and text.strip():
+            codex_toml.parse(text)  # an invalid file is refused, never repaired
+        changes: list[dict] = []
+        for s in surfs:
+            new, original, sep = codex_toml.set_block(work, s.name, s.block)
+            if new != work:
+                changes.append(_toml_change(s.name, original, s.block, s.project, sep))
+            work = new
+    except (ConfigRefused, codex_toml.TomlEditRefused) as e:
+        return FileResult(client, path, "refused", str(e))
+    if not changes:
+        if manifest is not None and manifest["files"].get(str(path)):
+            last = manifest["files"][str(path)][-1]
+            last["projects"] = sorted(
+                set(last["projects"]) | {s.requested_by for s in surfs}
+            )
+        return FileResult(client, path, "unchanged")
+    if dry_run:
+        return FileResult(client, path, "planned", changes=changes)
+    backup, err = _write_toml(path, work, raw, token=True)
+    if err is not None:
+        return FileResult(client, path, "failed", err)
+    if manifest is not None:
+        manifest["files"].setdefault(str(path), []).append(
+            {
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "backup": str(backup) if backup else None,
+                "post_sha": _sha(path.read_bytes()),
+                "projects": sorted({s.requested_by for s in surfs}),
+                "reverted": [],
+                "changes": changes,
+            }
+        )
+    return FileResult(
+        client,
+        path,
+        "written",
+        backup=str(backup) if backup else None,
+        changes=changes,
+    )
+
+
+def _revert_toml_entries(
+    work: str, surfs: list[TomlSurface], recs: list[dict]
+) -> tuple[str, list[dict]]:
+    """Put back only the tables we changed (the file changed since we wrote it)."""
+    changes: list[dict] = []
+    for s in surfs:
+        if recs:
+            todo = [
+                c
+                for r in recs
+                for c in reversed(r["changes"])
+                if c["project"] == s.project and c.get("kind") == "toml"
+            ]
+        else:  # manifest lost: rewrite the stdio form instead
+            todo = [_toml_change(s.name, None, s.stdio_block, s.project)]
+        for c in todo:
+            cur = codex_toml.get_entry(work, c["key"])
+            if cur is None or not _is_daemon_form(cur):
+                continue  # gone, or the user changed it: not ours to revert
+            cur_block = codex_toml.get_block(work, c["key"])
+            if c["original_text"] is None and recs:
+                new = codex_toml.remove_block(
+                    work, c["key"], drop_separator=bool(c.get("sep"))
+                )
+                changes.append(_toml_change(c["key"], cur_block, None, s.project))
+            else:
+                restore = c["original_text"] if recs else c["new_text"]
+                new, _, _ = codex_toml.set_block(work, c["key"], restore)
+                changes.append(_toml_change(c["key"], cur_block, restore, s.project))
+            work = new
+    return work, changes
+
+
 # ---------------------------------------------------------------------------
 # public operations
 # ---------------------------------------------------------------------------
@@ -612,6 +802,12 @@ def _selected_clients(
     detected = set(_ide.detect_installed_ides(root))
     want = [c for c in CLIENTS if (only is None or c in only)]
     use = [c for c in want if c in detected or (force and only and c in only)]
+    if "codex" in use and not (force and only and "codex" in only):
+        # AGENTS.md alone is a weak signal; do not create ~/.codex for a tool
+        # that is not there.
+        cfg = _codex_config_path()
+        if not (cfg.parent.is_dir() or shutil.which("codex")):
+            use.remove("codex")
     skipped = [c for c in want if c not in use]
     return use, skipped
 
@@ -646,7 +842,7 @@ def enable_daemon(
     dry_run: bool = False,
 ) -> tuple[list[FileResult], list[str]]:
     ctx = _build_ctx(dry_run)
-    surfaces: list[Surface] = []
+    surfaces: list[Any] = []
     notes: list[str] = []
     for proj in projects:
         root = str(proj.resolve())
@@ -660,9 +856,17 @@ def enable_daemon(
             surfaces += built
     # A project-level surface only matters when it already exists.
     surfaces = [s for s in surfaces if not s.project_level or s.path.exists()]
+    json_groups = _group([s for s in surfaces if not isinstance(s, TomlSurface)])
+    toml_groups = _group([s for s in surfaces if isinstance(s, TomlSurface)])
     results = _apply_files(
-        _group(surfaces), lambda s, d: s.apply(d), dry_run=dry_run, record=True
+        json_groups, lambda s, d: s.apply(d), dry_run=dry_run, record=True
     )
+    if toml_groups:
+        manifest = _load_manifest() if not dry_run else None
+        for path, surfs in toml_groups.items():
+            results.append(_apply_toml_file(path, surfs, manifest, dry_run=dry_run))
+        if manifest is not None:
+            _save_manifest(manifest)
     return results, notes
 
 
@@ -679,7 +883,7 @@ def disable_daemon(
     results: list[FileResult] = []
     notes: list[str] = []
 
-    surfaces: list[Surface] = []
+    surfaces: list[Any] = []
     for proj in projects:
         root = str(proj.resolve())
         use, skipped = _selected_clients(proj, only, force)
@@ -702,6 +906,11 @@ def disable_daemon(
             and not set(r["projects"]) <= set(r["reverted"])
         ]
         client = surfs[0].client
+        if isinstance(surfs[0], TomlSurface):
+            results.append(
+                _disable_toml_file(path, surfs, manifest, roots, dry_run=dry_run)
+            )
+            continue
         try:
             data, raw = _read_strict(path)
         except ConfigRefused as e:
@@ -711,37 +920,18 @@ def disable_daemon(
             results.append(FileResult(client, path, "unchanged"))
             continue
 
-        all_recs = manifest["files"].get(str(path), [])
-        last = all_recs[-1] if all_recs else None
-        exact = (
-            last is not None
-            and last in recs
-            and raw is not None
-            and _sha(raw) == last["post_sha"]
-            and set(last["projects"]) - set(last["reverted"]) <= set(roots)
-            and (last["backup"] is None or Path(last["backup"]).is_file())
+        done = _restore_exact(
+            client,
+            path,
+            raw,
+            recs,
+            manifest["files"].get(str(path), []),
+            roots,
+            dry_run=dry_run,
+            valid=lambda p: json.loads(p.read_text(encoding="utf-8")),
         )
-        if exact:
-            assert last is not None
-            if dry_run:
-                results.append(
-                    FileResult(client, path, "planned", "restore original file")
-                )
-                continue
-            try:
-                if last["backup"] is None:
-                    path.unlink()
-                else:
-                    _backup_file(path)  # keep the daemon-form copy too
-                    shutil.copy2(last["backup"], path)
-                    json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as e:
-                results.append(FileResult(client, path, "failed", str(e)))
-                continue
-            last["reverted"] = sorted(set(last["reverted"]) | set(last["projects"]))
-            results.append(
-                FileResult(client, path, "written", "restored original file")
-            )
+        if done is not None:
+            results.append(done)
             continue
 
         # Not byte-identical to what we wrote (or no record): revert entries only.
@@ -784,6 +974,107 @@ def disable_daemon(
     return results, notes
 
 
+def _restore_exact(
+    client: str,
+    path: Path,
+    raw: bytes | None,
+    recs: list[dict],
+    all_recs: list[dict],
+    roots: list[str],
+    *,
+    dry_run: bool,
+    valid: Callable[[Path], object],
+) -> FileResult | None:
+    """Restore the pre-daemon file bytes when nothing changed it since we wrote
+    it. ``None`` = not applicable (caller reverts entry by entry instead)."""
+    last = all_recs[-1] if all_recs else None
+    exact = (
+        last is not None
+        and last in recs
+        and raw is not None
+        and _sha(raw) == last["post_sha"]
+        and set(last["projects"]) - set(last["reverted"]) <= set(roots)
+        and (last["backup"] is None or Path(last["backup"]).is_file())
+    )
+    if not exact:
+        return None
+    assert last is not None
+    if dry_run:
+        return FileResult(client, path, "planned", "restore original file")
+    try:
+        if last["backup"] is None:
+            path.unlink()
+        else:
+            _backup_file(path)  # keep the daemon-form copy too
+            shutil.copy2(last["backup"], path)
+            valid(path)
+    except (OSError, ValueError, codex_toml.TomlEditRefused) as e:
+        return FileResult(client, path, "failed", str(e))
+    last["reverted"] = sorted(set(last["reverted"]) | set(last["projects"]))
+    return FileResult(client, path, "written", "restored original file")
+
+
+def _disable_toml_file(
+    path: Path,
+    surfs: list[TomlSurface],
+    manifest: dict,
+    roots: list[str],
+    *,
+    dry_run: bool,
+) -> FileResult:
+    client = surfs[0].client
+    all_recs = manifest["files"].get(str(path), [])
+    recs = [
+        r
+        for r in all_recs
+        if set(r["projects"]) & set(roots)
+        and not set(r["projects"]) <= set(r["reverted"])
+    ]
+    try:
+        text, raw = _read_text_strict(path)
+    except ConfigRefused as e:
+        return FileResult(client, path, "refused", str(e))
+    if text is None:
+        return FileResult(client, path, "unchanged")
+    done = _restore_exact(
+        client,
+        path,
+        raw,
+        recs,
+        all_recs,
+        roots,
+        dry_run=dry_run,
+        valid=lambda p: codex_toml.parse(p.read_text(encoding="utf-8")),
+    )
+    if done is not None:
+        return done
+    try:
+        codex_toml.parse(text)
+        work, changes = _revert_toml_entries(text, surfs, recs)
+    except codex_toml.TomlEditRefused as e:
+        return FileResult(client, path, "refused", str(e))
+    if not dry_run:
+        for rec in recs:
+            rec["reverted"] = sorted(
+                set(rec["reverted"]) | (set(rec["projects"]) & set(roots))
+            )
+    if not changes:
+        return FileResult(client, path, "unchanged")
+    if dry_run:
+        return FileResult(client, path, "planned", changes=changes)
+    backup, err = _write_toml(path, work, raw, token=False)
+    if err is not None:
+        return FileResult(client, path, "failed", err)
+    return FileResult(
+        client,
+        path,
+        "written",
+        "reverted entries",
+        backup=str(backup) if backup else None,
+        changes=changes,
+    )
+
+
 def _other_projects_active(manifest: dict, path: Path, reverting: list[str]) -> bool:
     for r in manifest["files"].get(str(path), []):
         if set(r["projects"]) - set(r["reverted"]) - set(reverting):
@@ -797,6 +1088,14 @@ def _other_projects_active(manifest: dict, path: Path, reverting: list[str]) -> 
 
 
 def _describe(c: dict) -> str:
+    if c.get("kind") == "toml":
+        if c["new_text"] is None:
+            return f"remove [mcp_servers.{c['key']}]"
+        verb = "add" if c["original_text"] is None else "replace"
+        body = "; ".join(
+            ln.strip() for ln in _redact(c["new_text"]).splitlines() if ln.strip()
+        )
+        return f"{verb} {body}"
     where = "top-level" if c["where"] is None else f"projects[{c['where']}]"
     if c["new"] is None:
         return f"remove {where}.mcpServers.{c['key']}"

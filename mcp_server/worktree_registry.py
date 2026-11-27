@@ -497,6 +497,13 @@ def run_registry_cleanup(
                     or target.parent.resolve() != projects_dir.resolve()
                 ):
                     continue
+                # Re-check at the moment of deletion: another process (a 4.2.0
+                # server still running) may have written something real into
+                # it since the plan was made.
+                from mcp_server._project_inventory import non_cache_entries
+
+                if non_cache_entries(target):
+                    continue
                 shutil.rmtree(target)
                 removed["dirs"].append(d)
             except OSError as exc:

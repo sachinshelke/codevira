@@ -245,6 +245,17 @@ class SQLiteGraph:
 
                 CREATE INDEX IF NOT EXISTS idx_call_edges_callee ON call_edges(callee_id);
                 CREATE INDEX IF NOT EXISTS idx_call_edges_caller ON call_edges(caller_id);
+
+                -- What the indexer last generated for a file node's role and
+                -- key_functions. An incremental pass refreshes those two only
+                -- while the node still holds the generated value, so a role
+                -- someone wrote by hand is never overwritten by a re-parse.
+                CREATE TABLE IF NOT EXISTS node_autogen (
+                    node_id TEXT PRIMARY KEY,
+                    role TEXT,
+                    key_functions TEXT,
+                    FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
+                );
             """)
             conn.execute("PRAGMA foreign_keys = ON;")
 
@@ -749,6 +760,32 @@ class SQLiteGraph:
                 VALUES (?, ?, CURRENT_TIMESTAMP)
             """,
                 (file_path, sha256),
+            )
+
+    def get_all_file_hashes(self) -> dict[str, str]:
+        """Every stored ``file_path -> sha256`` in one query."""
+        cur = self.conn.execute("SELECT file_path, sha256 FROM file_hashes")
+        return {row["file_path"]: row["sha256"] for row in cur.fetchall()}
+
+    def update_file_hashes(self, hashes: dict[str, str]) -> None:
+        """Store many hashes in ONE transaction (vs one commit per file)."""
+        if not hashes:
+            return
+        with self.transaction() as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO file_hashes (file_path, sha256, last_indexed_at) "
+                "VALUES (?, ?, CURRENT_TIMESTAMP)",
+                list(hashes.items()),
+            )
+
+    def delete_file_hashes(self, file_paths: list[str]) -> None:
+        """Forget the hashes of files that are no longer indexed."""
+        if not file_paths:
+            return
+        with self.transaction() as conn:
+            conn.executemany(
+                "DELETE FROM file_hashes WHERE file_path = ?",
+                [(p,) for p in file_paths],
             )
 
     def log_session(

@@ -9,7 +9,10 @@ interactive prompts. Supports 15+ languages.
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
+
+from indexer.exclusions import has_git_entry, is_nested_checkout, walk_project
 
 logger = logging.getLogger(__name__)
 
@@ -107,9 +110,15 @@ def _disambiguate_js_ts(root: Path) -> str:
         return "typescript"
 
     # Check for any .ts/.tsx files in first 2 levels
-    for depth_glob in ["*.ts", "*.tsx", "*/*.ts", "*/*.tsx", "*/*/*.ts"]:
-        if list(root.glob(depth_glob)):
-            return "typescript"
+    # Same walker as everything else, so a .ts file in a worktree copy or a
+    # nested checkout cannot tip the answer.
+    for dirpath, dirnames, filenames in walk_project(root):
+        depth = len(Path(dirpath).relative_to(root).parts)
+        if depth >= 2:
+            dirnames[:] = []
+        if any(f.endswith((".ts", ".tsx")) for f in filenames):
+            if depth <= 1 or any(f.endswith(".ts") for f in filenames):
+                return "typescript"
 
     return "javascript"
 
@@ -152,17 +161,15 @@ def _scan_dominant_language(root: Path, max_depth: int = 2) -> str:
         ".nuxt",
     }
 
-    for path in root.rglob("*"):
-        try:
-            rel = path.relative_to(root)
-        except ValueError:
-            continue
-        if len(rel.parts) > max_depth + 1:
-            continue
-        if any(part in skip_dirs for part in rel.parts):
-            continue
-        if path.is_file() and path.suffix in _EXT_TO_LANG:
-            counts[_EXT_TO_LANG[path.suffix]] += 1
+    # Shared walker: prunes the skip dirs plus worktrees and nested checkouts.
+    for dirpath, dirnames, filenames in walk_project(root, skip_dirs):
+        depth = len(Path(dirpath).relative_to(root).parts)
+        if depth >= max_depth:
+            dirnames[:] = []
+        for fname in filenames:
+            suffix = os.path.splitext(fname)[1]
+            if suffix in _EXT_TO_LANG:
+                counts[_EXT_TO_LANG[suffix]] += 1
 
     if counts:
         return counts.most_common(1)[0][0]
@@ -322,6 +329,8 @@ def detect_watched_dirs(root: Path, language: str) -> list[str]:
             name = entry.name
             if name.startswith(".") or name in _SKIP_DIRS or name.endswith("-info"):
                 continue
+            if is_nested_checkout(root, entry):
+                continue
             if _dir_has_sources(entry, broad_extensions, max_depth=6):
                 found_legacy.append(name)
     except PermissionError:
@@ -353,6 +362,7 @@ def _dir_has_sources(path: Path, extensions: set[str], max_depth: int) -> bool:
                 entry.is_dir()
                 and not entry.name.startswith(".")
                 and entry.name not in _SKIP_DIRS
+                and not has_git_entry(entry)
             ):
                 if _dir_has_sources(entry, extensions, max_depth - 1):
                     return True

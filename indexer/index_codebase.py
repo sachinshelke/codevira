@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from mcp_server.paths import get_data_dir, get_project_root
+from indexer.exclusions import is_excluded_path, walk_project
 from indexer.sqlite_graph import SQLiteGraph
 
 try:
@@ -264,15 +265,27 @@ def _any_files_match(
             base = root / wd
             if not base.exists():
                 continue
-            for p in base.rglob("*"):
-                if not p.is_file():
-                    continue
-                if p.suffix not in file_extensions:
-                    continue
-                if any(s in p.parts for s in skip_dirs):
-                    continue
-                return True
+            for dirpath, _dirs, filenames in walk_project(root, skip_dirs, start=base):
+                for fname in filenames:
+                    if os.path.splitext(fname)[1] in file_extensions:
+                        return True
         return False
+
+
+def _iter_source_candidates(
+    watch_path: Path, extensions: list[str], skip_dirs: list[str]
+) -> Iterator[Path]:
+    """Files under ``watch_path`` with a wanted extension.
+
+    Goes through the shared walker, so worktrees and nested checkouts are
+    pruned here exactly as in every other enumeration of project source.
+    """
+    root = _project_root()
+    ext_set = set(extensions)
+    for dirpath, _dirs, filenames in walk_project(root, skip_dirs, start=watch_path):
+        for fname in filenames:
+            if os.path.splitext(fname)[1] in ext_set:
+                yield Path(dirpath) / fname
 
 
 def _get_changed_files(db: SQLiteGraph) -> list[tuple[str, str]]:
@@ -295,14 +308,7 @@ def _get_changed_files(db: SQLiteGraph) -> list[tuple[str, str]]:
         # watcher thread recovers independently. See crash-log analysis
         # 2026-04-24: 41 InterruptedError crashes in this exact loop.
         try:
-            for p in watch_path.rglob("*"):
-                if not p.is_file():
-                    continue
-                if p.suffix not in extensions:
-                    continue
-                if any(skip in p.parts for skip in skip_dirs):
-                    continue
-
+            for p in _iter_source_candidates(watch_path, extensions, skip_dirs):
                 try:
                     rel_path = str(p.relative_to(_project_root()))
                     if rel_path in seen_paths:
@@ -371,6 +377,8 @@ def _get_requested_files(file_paths: list[str]) -> list[tuple[str, str]]:
         if abs_path.suffix not in extensions:
             continue
         if any(skip in abs_path.parts for skip in skip_dirs):
+            continue
+        if is_excluded_path(_project_root(), abs_path, skip_dirs):
             continue
 
         seen_paths.add(rel_path)
@@ -547,6 +555,10 @@ def cmd_full_rebuild(verbose: bool = False, quiet: bool = False):
         collect_decisions=verbose and not quiet,
     )
     _print_decisions(console, result, verbose)
+    # Hashes after the graph commit, same invariant as cmd_incremental. They
+    # let the next incremental pass skip every file this rebuild just parsed.
+    db.update_file_hashes(result.get("file_hashes") or {})
+    db.delete_file_hashes(result.get("removed_paths") or [])
     logger.info(
         "Full rebuild (graph-only) complete: %s nodes, %s edges.",
         result.get("nodes_total", 0),
@@ -557,6 +569,55 @@ def cmd_full_rebuild(verbose: bool = False, quiet: bool = False):
         f"{result.get('edges_added', 0)} edges."
     )
     db.close()
+
+
+def _graph_has_stale_rows(db: SQLiteGraph) -> bool:
+    """True if the graph holds a file node the walker no longer yields.
+
+    Cheap: one directory walk (stat only, pruned like every other walk) and
+    one query, no hashing and no parsing.
+    """
+    from indexer.graph_generator import walk_source_files
+    from indexer.treesitter_parser import EXTENSION_MAP
+
+    rows = db.conn.execute("SELECT file_path FROM nodes WHERE kind = 'file'").fetchall()
+    if not rows:
+        return False
+    current = set(
+        walk_source_files(str(_project_root()), list(EXTENSION_MAP) + [".py"])
+    )
+    return any(r["file_path"] not in current for r in rows)
+
+
+def _run_graph_pass(
+    db: SQLiteGraph,
+    force_paths: list[str],
+    quiet: bool,
+    verbose: bool,
+    console,
+    known_hashes: dict[str, str] | None = None,
+) -> dict:
+    """One incremental graph update, then (and only then) the hashes.
+
+    Hashes LAST: they are what says a file is indexed. Written first, a
+    failed graph update left the file looking up to date for ever after.
+    The graph pass is one transaction, so by the time the hashes are
+    written the graph has committed.
+    """
+    from indexer.graph_generator import generate_graph_sqlite
+
+    result = generate_graph_sqlite(
+        str(_project_root()),
+        str(db.db_path),
+        collect_decisions=verbose and not quiet,
+        force_paths=force_paths,
+    )
+    _print_decisions(console, result, verbose)
+    hashes = dict(known_hashes or {})
+    hashes.update(result.get("file_hashes") or {})
+    db.update_file_hashes(hashes)
+    db.delete_file_hashes(result.get("removed_paths") or [])
+    return result
 
 
 def cmd_incremental(
@@ -572,7 +633,6 @@ def cmd_incremental(
                  reason. Wired in 4.0.1; this function had never referenced
                  the parameter it accepted.
     """
-    from indexer.graph_generator import generate_graph_sqlite
     from rich.console import Console
 
     console = Console(quiet=quiet)
@@ -602,6 +662,19 @@ def cmd_incremental(
         if explicit_files
         else _get_changed_files(db)
     )
+
+    drift_result = None
+    if not changed_items and not explicit_files:
+        # Nothing changed in the watched dirs, but the graph can still hold
+        # rows that must go: a file deleted since the last pass, or a
+        # directory that is now excluded (a worktree, a nested checkout).
+        # Purging them is part of "the next index pass".
+        if _graph_has_stale_rows(db):
+            drift_result = _run_graph_pass(db, [], quiet, verbose, console)
+
+    if drift_result is not None:
+        db.close()
+        return 0
 
     if not changed_items:
         if explicit_files:
@@ -670,14 +743,14 @@ def cmd_incremental(
     # breaker) are deleted; this was always the path that actually ran.
     # Hashes LAST: they are what says a file is indexed. Written first, a
     # failed graph update left the file looking up to date for ever after.
-    result = generate_graph_sqlite(
-        str(_project_root()),
-        str(db.db_path),
-        collect_decisions=verbose and not quiet,
+    _run_graph_pass(
+        db,
+        [fpath for fpath, _ in changed_items],
+        quiet,
+        verbose,
+        console,
+        known_hashes=dict(changed_items),
     )
-    _print_decisions(console, result, verbose)
-    for fpath, fhash in changed_items:
-        db.update_file_hash(fpath, fhash)
 
     db.close()
     return 0
@@ -848,6 +921,10 @@ def start_background_watcher(quiet: bool = True):
             if not any(abs_path.suffix == ext for ext in extensions):
                 return
             if any(skip in abs_path.parts for skip in skip_dirs):
+                return
+            # A save inside a worktree or nested checkout is not this
+            # project's change.
+            if is_excluded_path(_project_root(), abs_path, skip_dirs):
                 return
             coalescer.request()
 

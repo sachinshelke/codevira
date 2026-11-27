@@ -9,6 +9,33 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- **Saving a file no longer rebuilds the whole graph.** The watcher's reindex
+  re-parsed every file and wrote about 18,000 single-row transactions, roughly
+  4 to 10 seconds of CPU per save. It now re-parses only the files whose
+  content changed, deletes the rows of files that are gone, and recomputes just
+  the edges that depend on them (calls resolve by name across files; imports
+  resolve against which files exist), all in ONE transaction. File hashes are
+  still stored only after that transaction commits. The result is identical to
+  a full rebuild; a randomized oracle test checks that after every pass.
+- `index --full` now stores file hashes too, so the first incremental pass
+  after it no longer re-parses everything.
+- Call edges now resolve a name to the lowest-id symbol of that name, so the
+  graph no longer depends on file iteration order.
+
+### Fixed
+
+- **Worktrees and nested checkouts are no longer indexed.** `.claude/worktrees`,
+  `.worktrees` and any sub-directory with its own `.git` (a file or a
+  directory) are pruned by every walker that enumerates project source, through
+  one shared matcher (`indexer/exclusions.py`). On one project 92% of the index
+  was worktree copies. The next index pass purges rows already indexed from
+  those paths.
+- Skip-directory names were matched against the whole absolute path, so a
+  project living under a folder named `build` or `Library` indexed nothing. They
+  are matched below the project root now.
+
 
 ## [4.3.0] — 2026-11-27
 

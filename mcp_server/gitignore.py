@@ -20,6 +20,8 @@ import os
 from collections import Counter
 from pathlib import Path
 
+from indexer.exclusions import prune_dirnames
+
 try:
     import pathspec
 
@@ -247,8 +249,9 @@ def load_gitignore_spec(project_root: Path) -> "pathspec.PathSpec | None":
     lines: list[str] = []
 
     for root, dirs, files in os.walk(str(project_root)):
-        # Prune safety-net dirs so we don't descend into them
-        dirs[:] = [d for d in dirs if d not in _SAFETY_NET_DIRS]
+        # Prune safety-net dirs and nested checkouts (worktrees, clones) so
+        # we don't descend into them or read their .gitignore files.
+        prune_dirnames(project_root, root, dirs, _SAFETY_NET_DIRS)
 
         if ".gitignore" in files:
             rel_dir = Path(root).relative_to(project_root)
@@ -329,8 +332,9 @@ def discover_source_files(
     for root, dirs, files in os.walk(str(project_root)):
         root_path = Path(root)
 
-        # Prune skipped directories in-place so os.walk doesn't descend
-        dirs[:] = [d for d in dirs if d not in skip_dirs_all]
+        # Prune skipped directories in-place so os.walk doesn't descend.
+        # Worktrees and nested checkouts go too (shared matcher).
+        prune_dirnames(project_root, root, dirs, skip_dirs_all)
 
         # If watched_dirs override is set, skip dirs not under any allowed dir
         if allowed_dirs is not None:

@@ -1218,14 +1218,15 @@ class TestCmdIncrementalLoop:
             ) as mock_graph,
             patch("indexer.index_codebase.SQLiteGraph", return_value=db),
             patch.object(
-                db, "update_file_hash", wraps=db.update_file_hash
+                db, "update_file_hashes", wraps=db.update_file_hashes
             ) as mock_update,
         ):
             from indexer.index_codebase import cmd_incremental
 
             result = cmd_incremental()
         assert result == 0
-        mock_update.assert_called_once_with("src/api.py", "newhash123")
+        # One bulk write (one transaction), not a commit per file.
+        mock_update.assert_called_once_with({"src/api.py": "newhash123"})
         mock_graph.assert_called_once()
 
 

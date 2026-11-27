@@ -649,12 +649,20 @@ def test_connector_with_a_wrong_token_surfaces_the_refusal(tmp_path):
     (tmp_path / "d").mkdir()
     d = _start_daemon(tmp_path / "d")
     try:
-        (d.home / "daemon" / "token").write_text("not-the-token\n")
+        # The daemon re-reads ITS token file on every request (rotation needs
+        # no restart), so the wrong token must live in a separate home that
+        # only the connector reads.
+        import shutil
+
+        client_home = tmp_path / "client-home"
+        (client_home / "daemon").mkdir(parents=True)
+        shutil.copy2(d.home / "daemon" / "daemon.json", client_home / "daemon")
+        (client_home / "daemon" / "token").write_text("not-the-token\n")
         proj = tmp_path / "p"
         proj.mkdir()
         rc, replies, _, _ = _connect(
             proj,
-            d.home,
+            client_home,
             [_rpc(7, "tools/list")],
             extra_env={"CODEVIRA_DAEMON_NO_AUTOSTART": "1"},
         )

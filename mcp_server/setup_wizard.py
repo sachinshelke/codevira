@@ -888,11 +888,22 @@ def cmd_setup(
         print("pass `--ide <name> --force`.")
         return 0
 
+    # Opted in to the shared daemon: its entries replace the stdio MCP steps
+    # (same writers as `setup --daemon`; see setup_daemon.apply_daemon_mode).
+    use_daemon = False
+    if install_mcp:
+        try:
+            from mcp_server.setup_daemon import daemon_mode_active
+
+            use_daemon = daemon_mode_active()
+        except Exception:  # noqa: BLE001 - mode detection must never break setup
+            use_daemon = False
+
     # Stage 3
     plan = build_setup_plan(
         project_root,
         detected_ides=detected,
-        install_mcp=install_mcp,
+        install_mcp=install_mcp and not use_daemon,
         install_hooks=install_hooks,
         write_nudge_files=write_nudge_files,
     )
@@ -902,6 +913,11 @@ def cmd_setup(
     # User confirmation
     if dry_run:
         print()
+        if use_daemon:
+            print(
+                "  MCP mode: shared daemon (run `codevira setup --daemon --dry-run` "
+                "to preview its entries)."
+            )
         print("(dry run) — no changes made.")
         return 0
     if not yes:
@@ -916,7 +932,19 @@ def cmd_setup(
     elapsed = time.perf_counter() - started
     _print_summary(result, elapsed_seconds=elapsed)
 
-    if result.any_failed:
+    daemon_rc = 0
+    if use_daemon:
+        from mcp_server.setup_daemon import apply_daemon_mode
+
+        daemon_rc = apply_daemon_mode(
+            project_root, only_ides=only_ides, force=force, source="codevira setup"
+        )
+    elif install_mcp:
+        print(
+            "  MCP mode: per-tool stdio (for the shared daemon: `codevira daemon install`)"
+        )
+
+    if result.any_failed or daemon_rc:
         return 2
     return 0
 

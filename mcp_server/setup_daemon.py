@@ -88,18 +88,7 @@ def _ours(key: str) -> bool:
     return key == "codevira" or key.startswith("codevira-")
 
 
-def _is_daemon_form(entry: Any) -> bool:
-    if not isinstance(entry, dict):
-        return False
-    url = entry.get("url") or entry.get("serverUrl")
-    if (
-        isinstance(url, str)
-        and url.startswith("http://127.0.0.1:")
-        and url.rstrip("/").endswith("/mcp")
-    ):
-        return True
-    args = entry.get("args")
-    return isinstance(args, list) and "connect" in args and "--project" in args
+_is_daemon_form = _ide.is_daemon_form
 
 
 def _entry_project(entry: Any) -> str | None:
@@ -1144,14 +1133,58 @@ def cmd_setup_daemon(
             return 1
         projects = [root]
 
+    return _run(
+        projects,
+        enable=enable,
+        dry_run=dry_run,
+        only_ides=only_ides,
+        force=force,
+        header=(
+            f"codevira setup --{'daemon' if enable else 'no-daemon'}"
+            f"{' (dry run)' if dry_run else ''}: {len(projects)} project(s) -> "
+            f"{'daemon' if enable else 'stdio'}"
+        ),
+        summary=all_projects,
+    )
+
+
+def _changed_projects(results: list[FileResult], projects: list[Path]) -> set[str]:
+    """Projects whose config this run changed (or, for a dry run, would change).
+
+    A change to the shared Cursor entry (no project of its own) is charged to
+    the first project, so a run that only touched it still reads as a change.
+    """
+    roots = [str(p.resolve()) for p in projects]
+    out: set[str] = set()
+    for r in results:
+        if r.status not in ("written", "planned"):
+            continue
+        for c in r.changes:
+            proj = c.get("project")
+            if proj is None:
+                if roots:
+                    out.add(roots[0])
+            else:
+                out.add(proj)
+    return out
+
+
+def _run(
+    projects: list[Path],
+    *,
+    enable: bool,
+    dry_run: bool,
+    only_ides: tuple[str, ...] | None,
+    force: bool,
+    header: str,
+    summary: bool = False,
+    ensure_daemon: bool = False,
+) -> int:
+    """Apply (or revert) the daemon form for ``projects`` and print the report."""
     fn = enable_daemon if enable else disable_daemon
     results, notes = fn(projects, only=only_ides, force=force, dry_run=dry_run)
 
-    mode = "daemon" if enable else "stdio"
-    print(
-        f"codevira setup --{'daemon' if enable else 'no-daemon'}"
-        f"{' (dry run)' if dry_run else ''}: {len(projects)} project(s) -> {mode}"
-    )
+    print(header)
     for n in notes:
         print(f"  - {n}")
     n_bad = 0
@@ -1168,7 +1201,11 @@ def cmd_setup_daemon(
     if not results:
         print("  (no supported AI tool detected; nothing to change)")
 
-    if enable and not dry_run and any(r.status == "written" for r in results):
+    if (
+        enable
+        and not dry_run
+        and (ensure_daemon or any(r.status == "written" for r in results))
+    ):
         from mcp_server.daemon_client import ensure_running
 
         if not ensure_running():
@@ -1181,4 +1218,74 @@ def cmd_setup_daemon(
         print("(dry run) nothing written.")
     elif any(r.status == "written" for r in results):
         print("Restart each AI tool so it re-reads its MCP config.")
+    if summary:
+        changed = len(_changed_projects(results, projects))
+        total = len(projects)
+        what = "the shared daemon" if enable else "per-tool stdio"
+        print(
+            f"{total} projects now use {what}, {total - changed} unchanged"
+            if not dry_run
+            else f"{total} projects would use {what}, {total - changed} unchanged"
+        )
     return 2 if n_bad else 0
+
+
+# ---------------------------------------------------------------------------
+# daemon mode: the user opted in, so new/re-run setups follow it
+# ---------------------------------------------------------------------------
+
+
+def daemon_mode_active() -> bool:
+    """True when the user opted in to the shared daemon.
+
+    Opt-in means the launchd agent is installed (``codevira daemon install``)
+    OR a ``setup --daemon`` switch is on record and not yet reverted. A daemon
+    that merely happens to be running does NOT count.
+    """
+    try:
+        from mcp_server.daemon_service import default_plist_path
+
+        if default_plist_path().is_file():
+            return True
+    except Exception:  # noqa: BLE001 - an unreadable path is "not opted in"
+        pass
+    for recs in _load_manifest()["files"].values():
+        for r in recs if isinstance(recs, list) else []:
+            try:
+                if set(r["projects"]) - set(r["reverted"]):
+                    return True
+            except (KeyError, TypeError):
+                continue
+    return False
+
+
+def apply_daemon_mode(
+    root: Path,
+    *,
+    only_ides: tuple[str, ...] | None = None,
+    force: bool = False,
+    source: str = "codevira init",
+) -> int:
+    """Write the daemon-form entries for one project (what ``init`` / plain
+    ``setup`` do when :func:`daemon_mode_active`). Same writers, backups,
+    manifest and token rules as ``setup --daemon``. Starts the daemon if it is
+    not running. Returns 0 ok, 2 partial."""
+    from mcp_server.paths import linked_worktree_main
+
+    main = linked_worktree_main(root)
+    if main is not None:
+        print(
+            f"MCP mode: shared daemon. {root} is a worktree of {main}; it uses "
+            "that project's entry automatically, so nothing is written."
+        )
+        return 0
+    only = tuple(i for i in only_ides if i in CLIENTS) if only_ides else None
+    return _run(
+        [root],
+        enable=True,
+        dry_run=False,
+        only_ides=only,
+        force=force,
+        header=f"MCP mode: shared daemon ({source}; use --no-daemon for per-tool stdio)",
+        ensure_daemon=True,
+    )

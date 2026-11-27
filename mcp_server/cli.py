@@ -100,7 +100,9 @@ def cmd_init() -> None:
         )
         print(
             f"  → run `codevira init` in {main_checkout}; every worktree of it "
-            "is then covered.",
+            "is then covered. Worktrees use the main project's MCP entry "
+            "automatically (shared daemon or stdio), so they need none of "
+            "their own.",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -374,10 +376,34 @@ def cmd_init() -> None:
     print()
 
     no_inject = getattr(cmd_init, "_no_inject", False)
-    if not no_inject:
+    # Opted in to the shared daemon (`daemon install` / `setup --daemon`): new
+    # projects follow it. `--no-daemon` forces the per-tool stdio entry.
+    no_daemon = getattr(cmd_init, "_no_daemon", False)
+    use_daemon = False
+    if not no_inject and not no_daemon:
+        try:
+            from mcp_server.setup_daemon import daemon_mode_active
+
+            use_daemon = daemon_mode_active()
+        except Exception:  # noqa: BLE001 - mode detection must never break init
+            use_daemon = False
+    if not no_inject and use_daemon:
+        print("  Configuring AI tools ...")
+        from mcp_server.setup_daemon import apply_daemon_mode
+
+        try:
+            apply_daemon_mode(cwd, source="codevira init")
+        except Exception as e:
+            print(f"skipped ({e})")
+            from mcp_server._safe_crash import safe_log_crash
+
+            safe_log_crash(
+                e, context="codevira init: daemon inject", project_path=str(cwd)
+            )
+    elif not no_inject:
         print("  Configuring AI tools ...              ", end="", flush=True)
         try:
-            from mcp_server.ide_inject import inject_ide_config
+            from mcp_server.ide_inject import allow_stdio_downgrade, inject_ide_config
 
             # v3.7.0 (Phase 28): default to ONE user-scope registration so N
             # projects don't create N codevira entries in the IDE. The single
@@ -391,17 +417,28 @@ def cmd_init() -> None:
             _per_project = getattr(cmd_init, "_per_project", False) or (
                 _os.environ.get("CODEVIRA_INIT_PER_PROJECT") == "1"
             )
-            results = inject_ide_config(
-                cwd,
-                project_name=detected["name"],
-                global_mode=not _per_project,
-            )
+            with contextlib.ExitStack() as _stack:
+                if no_daemon:  # explicit --no-daemon: stdio, even over a daemon entry
+                    _stack.enter_context(allow_stdio_downgrade())
+                results = inject_ide_config(
+                    cwd,
+                    project_name=detected["name"],
+                    global_mode=not _per_project,
+                )
             if results:
                 print("done")
                 for ide_name, config_path in results.items():  # type: ignore[assignment]
                     print(f"    ✓ {ide_name}: {config_path}")
             else:
                 print("no AI tools detected")
+            print(
+                "  MCP mode: per-tool stdio"
+                + (
+                    ""
+                    if no_daemon
+                    else " (for the shared daemon: `codevira daemon install`)"
+                )
+            )
 
             # v3.7.0: after writing the single global entry, remove any stale
             # per-project codevira entry a pre-3.7 init left behind — otherwise
@@ -737,6 +774,14 @@ def main() -> None:
     init_parser.add_argument("--ext", help="Override file extensions (comma-separated)")
     init_parser.add_argument(
         "--no-inject", action="store_true", help="Skip auto-injecting IDE configs"
+    )
+    init_parser.add_argument(
+        "--no-daemon",
+        action="store_true",
+        help=(
+            "Write the per-tool stdio MCP entry even when the shared daemon is "
+            "set up (after `daemon install`, init uses the daemon by default)."
+        ),
     )
     init_parser.add_argument(
         "--per-project",
@@ -1961,6 +2006,7 @@ def main() -> None:
         cmd_init._no_inject = getattr(args, "no_inject", False)  # type: ignore[attr-defined]
         cmd_init._single_language = getattr(args, "single_language", False)  # type: ignore[attr-defined]
         cmd_init._per_project = getattr(args, "per_project", False)  # type: ignore[attr-defined]
+        cmd_init._no_daemon = getattr(args, "no_daemon", False)  # type: ignore[attr-defined]
         # The legacy scaffold runs FIRST and owns the .codevira/ gitignore
         # entry, so it — not just the v2.2 scaffold below — has to know this is
         # a team init, or it writes the very line that breaks `--shared`.

@@ -19,6 +19,15 @@ import pytest
 # ---------------------------------------------------------------------------
 os.environ.setdefault("CODEVIRA_NO_UPDATE_CHECK", "1")
 
+# launchd labels are global to the user's login session: a test that starts,
+# restarts or stops "the daemon" through launchd would act on the user's REAL
+# com.codevira.daemon (it did, 2026-11-28: a full run unloaded it). Every run
+# gets its own label and LaunchAgents folder, inherited by subprocesses too.
+import tempfile as _tempfile  # noqa: E402
+
+os.environ["CODEVIRA_DAEMON_LABEL"] = f"com.codevira.daemon.pytest-{os.getpid()}"
+os.environ["CODEVIRA_LAUNCH_AGENTS_DIR"] = _tempfile.mkdtemp(prefix="cv-launchagents-")
+
 # ---------------------------------------------------------------------------
 # Isolate the global home for SUBPROCESSES too.
 #
@@ -219,6 +228,29 @@ def _reset_crash_logger() -> None:
         crash_logger._recent_crashes.clear()
 
 
+def _real_launchd_state():
+    """(real plist mtime or None, loaded?) for the REAL agent, read-only."""
+    import subprocess
+    from pathlib import Path
+
+    plist = Path.home() / "Library" / "LaunchAgents" / "com.codevira.daemon.plist"
+    try:
+        mtime = plist.stat().st_mtime_ns
+    except OSError:
+        mtime = None
+    if sys.platform != "darwin":
+        return (mtime, None)
+    try:
+        rc = subprocess.run(
+            ["launchctl", "print", f"gui/{os.getuid()}/com.codevira.daemon"],
+            capture_output=True,
+            timeout=10,
+        ).returncode
+    except Exception:  # noqa: BLE001
+        return (mtime, None)
+    return (mtime, rc == 0)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _real_editor_configs_untouched():
     """Fail the run if any test wrote codevira entries into the REAL editor
@@ -228,8 +260,13 @@ def _real_editor_configs_untouched():
     from _real_home_guard import fingerprint
 
     before = fingerprint()
+    launchd_before = _real_launchd_state()
     yield
     after = fingerprint()
+    assert _real_launchd_state() == launchd_before, (
+        "a test changed the user's REAL launchd agent com.codevira.daemon "
+        "(loaded state or plist). Tests must use CODEVIRA_DAEMON_LABEL."
+    )
     assert after == before, (
         "a test modified codevira entries in the REAL editor configs / "
         "~/.codevira client-config state. Every test must run with a temp HOME."

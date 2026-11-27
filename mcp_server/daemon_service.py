@@ -26,7 +26,19 @@ from pathlib import Path
 from typing import Any, Callable
 
 LABEL = "com.codevira.daemon"
+#: Overrides for the launchd label and the LaunchAgents folder. launchd labels
+#: are global to the user session, so anything that is not the real install
+#: (the test suite, a second checkout) must use its own label and folder, or it
+#: will bootstrap / kickstart / bootout the user's real daemon.
+LABEL_ENV = "CODEVIRA_DAEMON_LABEL"
+AGENTS_DIR_ENV = "CODEVIRA_LAUNCH_AGENTS_DIR"
 THROTTLE_S = 10
+
+
+def label() -> str:
+    """The launchd label in use: ``CODEVIRA_DAEMON_LABEL`` or the real one."""
+    return os.environ.get(LABEL_ENV, "").strip() or LABEL
+
 
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 
@@ -44,7 +56,9 @@ def default_runner(argv: list[str]) -> "subprocess.CompletedProcess[str]":
 
 
 def default_plist_path() -> Path:
-    return Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+    override = os.environ.get(AGENTS_DIR_ENV, "").strip()
+    base = Path(override) if override else Path.home() / "Library" / "LaunchAgents"
+    return base / f"{label()}.plist"
 
 
 def log_path() -> Path:
@@ -62,7 +76,7 @@ def build_plist(port: int) -> dict[str, Any]:
             env[key] = value
     log = str(log_path())
     plist: dict[str, Any] = {
-        "Label": LABEL,
+        "Label": label(),
         "ProgramArguments": [
             sys.executable,
             "-m",
@@ -118,7 +132,7 @@ class ServiceCtl:
 
     @property
     def _target(self) -> str:
-        return f"{self._domain}/{LABEL}"
+        return f"{self._domain}/{label()}"
 
     def installed(self) -> bool:
         return self.supported and self.plist.is_file()

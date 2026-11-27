@@ -38,8 +38,12 @@ import pytest
 
 from mcp_server import daemon_lifecycle as lc
 from mcp_server import daemon_service as svc_mod
+
 from mcp_server import paths as paths_mod
 from mcp_server.daemon_service import ServiceCtl
+
+# The file's `home` fixture patches default_plist_path; keep the real one.
+_REAL_DEFAULT_PLIST_PATH = svc_mod.default_plist_path
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -391,7 +395,7 @@ class TestVersionUpgrade:
         finally:
             if proc.poll() is None:
                 proc.kill()
-        assert ["launchctl", "kickstart", "-k", "gui/501/com.codevira.daemon"] in (
+        assert ["launchctl", "kickstart", "-k", f"gui/501/{svc_mod.label()}"] in (
             fake.calls
         )
         assert new["action"] == "restarted" and new["version"] == lc.installed_version()
@@ -435,7 +439,7 @@ class TestToken:
 class TestPlist:
     def test_content(self, home):
         p = svc_mod.build_plist(7117)
-        assert p["Label"] == "com.codevira.daemon"
+        assert p["Label"] == svc_mod.label()
         assert p["RunAtLoad"] is True
         assert p["KeepAlive"] == {"SuccessfulExit": False}  # crash -> restart
         assert p["ThrottleInterval"] == svc_mod.THROTTLE_S >= 5
@@ -458,11 +462,11 @@ class TestInstall:
         res = lc.install(port=0, timeout=0.2, service=_ctl(plist, fake))
         assert res["running"] is False  # launchctl is fake: nothing really starts
         data = plistlib.loads(plist.read_bytes())
-        assert data["Label"] == "com.codevira.daemon"
+        assert data["Label"] == svc_mod.label()
         assert data["ProgramArguments"][-2:] == ["--port", "0"]
         # replace-then-load, into the per-user GUI domain, using the plist we wrote
         assert fake.calls == [
-            ["launchctl", "bootout", "gui/501/com.codevira.daemon"],
+            ["launchctl", "bootout", f"gui/501/{svc_mod.label()}"],
             ["launchctl", "bootstrap", "gui/501", str(plist)],
         ]
 
@@ -472,7 +476,7 @@ class TestInstall:
         fake.calls.clear()
         assert lc.uninstall(_ctl(plist, fake)) is True
         assert not plist.exists()
-        assert fake.calls == [["launchctl", "bootout", "gui/501/com.codevira.daemon"]]
+        assert fake.calls == [["launchctl", "bootout", f"gui/501/{svc_mod.label()}"]]
         assert lc.uninstall(_ctl(plist, fake)) is False  # idempotent
 
     def test_launchctl_failure_is_an_error_not_a_crash(self, home, plist):
@@ -801,3 +805,24 @@ class TestLogRotation:
             )
         finally:
             _stop_daemon(d)
+
+
+# ── the suite can never reach the user's real launchd agent ─────────────────
+
+
+def test_suite_runs_under_its_own_launchd_label_and_folder():
+    """A full run once unloaded the user's real com.codevira.daemon: launchd
+    labels are global, and the plist path came from the real HOME."""
+    assert svc_mod.label() != svc_mod.LABEL
+    real = Path.home() / "Library" / "LaunchAgents"
+    assert real not in _REAL_DEFAULT_PLIST_PATH().parents
+    assert svc_mod.ServiceCtl()._target.endswith(svc_mod.label())
+
+
+def test_label_and_folder_default_to_the_real_install(monkeypatch):
+    monkeypatch.delenv(svc_mod.LABEL_ENV, raising=False)
+    monkeypatch.delenv(svc_mod.AGENTS_DIR_ENV, raising=False)
+    assert svc_mod.label() == "com.codevira.daemon"
+    assert _REAL_DEFAULT_PLIST_PATH() == (
+        Path.home() / "Library" / "LaunchAgents" / "com.codevira.daemon.plist"
+    )

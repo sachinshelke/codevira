@@ -15,6 +15,8 @@ Subcommands:
 
 from __future__ import annotations
 
+import os
+
 import dataclasses
 import json
 import sys
@@ -105,7 +107,13 @@ def cmd_projects(
         _print_paths(entries)
         return 0
 
-    _print_table(entries, summary, ghosts_only=ghosts_only, stale_hidden=stale_hidden)
+    _print_table(
+        entries,
+        summary,
+        ghosts_only=ghosts_only,
+        stale_hidden=stale_hidden,
+        detailed=show_all,
+    )
     if ephemeral_hidden:
         plural = "s" if ephemeral_hidden != 1 else ""
         print(
@@ -304,12 +312,23 @@ def _delete_project_row(path: str) -> bool:
         return False
 
 
+def _short_home(path: str | None) -> str | None:
+    """``/Users/me/x`` -> ``~/x`` so the useful end of the path fits."""
+    if not path:
+        return path
+    home = str(Path.home())
+    if path == home or path.startswith(home + os.sep):
+        return "~" + path[len(home) :]
+    return path
+
+
 def _print_table(
     entries: list,
     summary: dict,
     *,
     ghosts_only: bool = False,
     stale_hidden: int = 0,
+    detailed: bool = False,
 ) -> None:
     from rich.console import Console
     from rich.table import Table
@@ -334,13 +353,21 @@ def _print_table(
     # character-by-character wrapping for long slug names.
     table = Table(title="Codevira projects", show_lines=False)
     table.add_column("status", justify="center", no_wrap=True)
-    table.add_column("project", overflow="ellipsis", max_width=44)
+    # min_width: the other columns are no_wrap, so without a floor rich gives
+    # the project column whatever is left -- at 80 columns that was nothing,
+    # and the list showed no project names at all.
+    table.add_column("project", overflow="fold", min_width=24, max_width=60)
     table.add_column("last sync", justify="center", no_wrap=True)  # P2-3
-    table.add_column("config", justify="center", no_wrap=True)
-    table.add_column("metadata", justify="center", no_wrap=True)
+    # The bookkeeping columns (config / metadata / index / global.db) are for
+    # diagnosing a broken entry; `--all` shows them. By default the table fits
+    # an 80-column terminal with the project names readable.
+    if detailed:
+        table.add_column("config", justify="center", no_wrap=True)
+        table.add_column("metadata", justify="center", no_wrap=True)
     table.add_column("graph", justify="center", no_wrap=True)
-    table.add_column("index", justify="center", no_wrap=True)
-    table.add_column("global.db", justify="center", no_wrap=True)
+    if detailed:
+        table.add_column("index", justify="center", no_wrap=True)
+        table.add_column("global.db", justify="center", no_wrap=True)
     table.add_column("worktrees", justify="right", no_wrap=True)
     table.add_column("size", justify="right", no_wrap=True)
 
@@ -354,19 +381,22 @@ def _print_table(
 
     for e in entries:
         # Prefer canonical_path (real project location) over slug for display.
-        project_label = e.canonical_path or f"(no metadata) {e.slug}"
-        table.add_row(
+        project_label = _short_home(e.canonical_path) or f"(no metadata) {e.slug}"
+        cells = [
             status_marker.get(e.status, "?"),
             project_label,
             _relative_age(e.last_synced_at),
-            check(e.has_config),
-            check(e.has_metadata),
-            check(e.has_graph),
-            check(e.has_codeindex),
-            check(e.in_global_db),
+        ]
+        if detailed:
+            cells += [check(e.has_config), check(e.has_metadata)]
+        cells.append(check(e.has_graph))
+        if detailed:
+            cells += [check(e.has_codeindex), check(e.in_global_db)]
+        cells += [
             str(e.worktree_caches) if e.worktree_caches else "·",
             _human_size(e.size_bytes),
-        )
+        ]
+        table.add_row(*cells)
 
     console.print(table)
     # Summary uses the canonical "tracked / ghost / orphan / stale" names

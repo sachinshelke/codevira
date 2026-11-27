@@ -637,6 +637,25 @@ class TestProjectsCommand:
         assert "hidden" in out and "--all" in out
         assert "stale (hidden)" in out
 
+    def test_default_table_shows_project_names_at_80_columns(
+        self, repo, home, monkeypatch, capsys
+    ):
+        """At 80 columns the old table squeezed the project column to zero
+        width: the list showed ticks and sizes but no project names."""
+        import functools
+
+        import rich.console
+
+        monkeypatch.setattr(
+            rich.console,
+            "Console",
+            functools.partial(rich.console.Console, width=80),
+        )
+        _db(home, [(str(repo), "proj")])
+        _seen, out = self._run(monkeypatch, capsys)
+        assert max(len(line) for line in out.splitlines()) <= 80
+        assert str(repo)[:14] in out, out
+
     def test_all_shows_everything(self, machine, monkeypatch, capsys):
         seen, out = self._run(monkeypatch, capsys, show_all=True)
         slugs = {e.slug for e in seen}

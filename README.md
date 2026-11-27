@@ -517,6 +517,10 @@ codevira daemon status
 codevira setup --no-daemon  # undo: tools go back exactly as they were
 ```
 
+After `daemon install`, new projects set up with `codevira init` use it
+automatically (`init --no-daemon` opts out); worktrees use their main project's
+entry.
+
 Each request carries its project (`X-Codevira-Project`), so memory still lands
 in the right project; a request without one is refused and writes nothing. The
 daemon listens on 127.0.0.1 only and needs the token in

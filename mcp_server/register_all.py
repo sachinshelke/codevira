@@ -213,12 +213,39 @@ def discover_projects(extra_scan_roots: list[str] | None = None) -> Discovery:
     )
 
 
+def _same(a: str, b: str) -> bool:
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return a == b
+
+
 # ── rewrite ──────────────────────────────────────────────────────────────────
 def _strip_codevira(servers: dict) -> int:
-    keys = [k for k in servers if "codevira" in k.lower()]
+    """Remove every codevira* entry EXCEPT shared-daemon ones: register-all
+    must never take a project off the daemon (see ``allow_stdio_downgrade``)."""
+    from mcp_server.ide_inject import _would_downgrade
+
+    keys = [
+        k
+        for k in servers
+        if "codevira" in k.lower() and not _would_downgrade(servers[k], {})
+    ]
     for k in keys:
         servers.pop(k)
     return len(keys)
+
+
+def _daemon_pinned(servers: dict) -> list[str | None]:
+    """Projects (``None`` = unknown) of the daemon entries left in ``servers``."""
+    from mcp_server.ide_inject import is_daemon_form
+    from mcp_server.setup_daemon import _entry_project
+
+    return [
+        _entry_project(v)
+        for k, v in servers.items()
+        if "codevira" in k.lower() and is_daemon_form(v)
+    ]
 
 
 def _backup(path: Path) -> str:
@@ -260,6 +287,8 @@ def _rewrite_surface(
         projmap = data.setdefault("projects", {})
         for p in projects:
             servers = projmap.setdefault(p, {}).setdefault("mcpServers", {})
+            if _daemon_pinned(servers):
+                continue  # this project is on the shared daemon: keep it
             servers[slug(p)] = _named_entry(cmd_path, python_exe, p, ide)
             added += 1
     elif scope == SCOPE_SINGLE_DYNAMIC:
@@ -270,11 +299,15 @@ def _rewrite_surface(
         # reference machine — with all but one bound to a project the user
         # was not in. Claude Code is nested and genuinely scoped, so the same
         # fan-out is correct there and stays.
-        data["mcpServers"]["codevira"] = _dynamic_entry(cmd_path, python_exe, ide)
-        added = 1
+        if not _daemon_pinned(data["mcpServers"]):
+            data["mcpServers"]["codevira"] = _dynamic_entry(cmd_path, python_exe, ide)
+            added = 1
     else:  # SCOPE_FLAT — pinned entries, for clients with no dynamic binding
         servers = data["mcpServers"]
+        kept = [x for x in _daemon_pinned(servers) if x is not None]
         for p in projects:
+            if any(_same(p, x) for x in kept):
+                continue  # this project is on the shared daemon: keep it
             servers[slug(p)] = _named_entry(cmd_path, python_exe, p, ide)
             added += 1
 

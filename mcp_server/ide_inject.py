@@ -15,6 +15,8 @@ v1.6 additions:
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import logging
 import re
@@ -439,11 +441,63 @@ def _write_json_safe(path: Path, data: dict) -> None:
         raise
 
 
+_ALLOW_STDIO_DOWNGRADE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "codevira_allow_stdio_downgrade", default=False
+)
+
+
+@contextlib.contextmanager
+def allow_stdio_downgrade():
+    """Let the stdio writers replace a shared-daemon entry (``--no-daemon``).
+
+    Without this, no writer in this module may turn a daemon-form codevira
+    entry back into a stdio one: once a project was switched to the shared
+    daemon, re-running ``init`` / ``setup`` must not undo it.
+    """
+    tok = _ALLOW_STDIO_DOWNGRADE.set(True)
+    try:
+        yield
+    finally:
+        _ALLOW_STDIO_DOWNGRADE.reset(tok)
+
+
+def is_daemon_form(entry: object) -> bool:
+    """True for an entry that points at the shared daemon (http url, or the
+    ``codevira connect --project`` bridge Claude Desktop uses)."""
+    if not isinstance(entry, dict):
+        return False
+    url = entry.get("url") or entry.get("serverUrl")
+    if (
+        isinstance(url, str)
+        and url.startswith("http://127.0.0.1:")
+        and url.rstrip("/").endswith("/mcp")
+    ):
+        return True
+    args = entry.get("args")
+    return isinstance(args, list) and "connect" in args and "--project" in args
+
+
+def _would_downgrade(current: object, new: object) -> bool:
+    """True when writing ``new`` over ``current`` would turn a daemon entry
+    into a non-daemon one and nobody asked for that."""
+    return (
+        not _ALLOW_STDIO_DOWNGRADE.get()
+        and is_daemon_form(current)
+        and not is_daemon_form(new)
+    )
+
+
 def _merge_mcp_config(existing: dict, server_name: str, server_config: dict) -> dict:
-    """Non-destructive merge: only touch the server_name entry."""
+    """Non-destructive merge: only touch the server_name entry.
+
+    Never downgrades: an existing daemon-form entry is kept (see
+    :func:`allow_stdio_downgrade`).
+    """
     result = json.loads(json.dumps(existing))  # deep copy
     if "mcpServers" not in result:
         result["mcpServers"] = {}
+    if _would_downgrade(result["mcpServers"].get(server_name), server_config):
+        return result
     result["mcpServers"][server_name] = server_config
     return result
 
@@ -479,7 +533,7 @@ def _iter_mcp_server_maps(data: dict):
 
 
 def remove_codevira_from_config(
-    config_path: Path, key_prefix: str = "codevira"
+    config_path: Path, key_prefix: str = "codevira", *, keep_daemon: bool = False
 ) -> bool:
     """Remove all codevira entries from an IDE config file.
 
@@ -488,6 +542,9 @@ def remove_codevira_from_config(
     Sweeps BOTH the top-level ``mcpServers`` and every
     ``projects[<path>].mcpServers`` (Claude Code's per-project scope) — else
     uninstall leaves dangling per-project entries behind.
+
+    ``keep_daemon=True`` leaves shared-daemon entries alone (the stale-entry
+    cleanup must never take a project off the daemon).
 
     Returns True if any keys were removed, False if nothing to do.
     """
@@ -498,7 +555,10 @@ def remove_codevira_from_config(
     removed = False
     for servers in _iter_mcp_server_maps(data):
         for k in [
-            k for k in servers if k == key_prefix or k.startswith(f"{key_prefix}-")
+            k
+            for k in servers
+            if (k == key_prefix or k.startswith(f"{key_prefix}-"))
+            and not (keep_daemon and is_daemon_form(servers[k]))
         ]:
             del servers[k]
             removed = True
@@ -697,7 +757,7 @@ def heal_stale_registration(
         if require_global and not _has_codevira_entry(global_path):
             continue  # never orphan a user whose only registration is per-project
         try:
-            if remove_codevira_from_config(per_project):
+            if remove_codevira_from_config(per_project, keep_daemon=True):
                 cleaned.append(str(per_project))
         except Exception:
             pass  # best-effort; a heal failure must never break init/startup
@@ -1233,7 +1293,12 @@ def inject_scoped_claude_code(
     #    out-ranks the scoped entry and re-introduces the wrong-project bug.
     top = data.get("mcpServers")
     if isinstance(top, dict):
-        for k in [k for k in top if k == "codevira" or k.startswith("codevira-")]:
+        for k in [
+            k
+            for k in top
+            if (k == "codevira" or k.startswith("codevira-"))
+            and not _would_downgrade(top[k], {})
+        ]:
             top.pop(k, None)
 
     # 2. Write the pinned per-project entry (replacing any stale codevira* for
@@ -1241,6 +1306,12 @@ def inject_scoped_claude_code(
     root = str(project_root)
     proj = data.setdefault("projects", {}).setdefault(root, {})
     servers = proj.setdefault("mcpServers", {})
+    if any(
+        (k == "codevira" or k.startswith("codevira-")) and _would_downgrade(v, {})
+        for k, v in servers.items()
+    ):
+        # Already on the shared daemon: keep it, write nothing.
+        return str(config_path)
     for k in [k for k in servers if k == "codevira" or k.startswith("codevira-")]:
         servers.pop(k, None)
     servers[slug(root)] = _named_entry(cmd_path, python_exe, root, "claude_code")

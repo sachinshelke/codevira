@@ -163,6 +163,15 @@ reloads: a 4.2.0 server still running keeps the old behaviour.
   file, never into a project `.codex/config.toml`. A config that cannot be
   edited unambiguously (invalid TOML, the server defined as an inline table or
   with dotted keys) is left untouched.
+- **Once the shared daemon is set up, new projects use it.** After
+  `codevira daemon install` (or any `setup --daemon`), `codevira init` and plain
+  `codevira setup` write the daemon entry for the project (same writers, backups
+  and token rules as `setup --daemon`) and start the daemon if needed;
+  `--no-daemon` on `init` keeps the old per-tool entry. Re-running `init`,
+  `setup` or `register-all` no longer turns a project back to its own process:
+  no writer replaces or removes a daemon entry unless asked. A worktree uses its
+  main project's entry. `setup --daemon --all-projects` ends with
+  "N projects now use the shared daemon, M unchanged".
 - **`codevira connect --project <path>`**: a small stdio bridge to the shared
   daemon for clients that can only launch a command (Claude Desktop). It starts
   the daemon if needed and reports a daemon that is down as an error instead of

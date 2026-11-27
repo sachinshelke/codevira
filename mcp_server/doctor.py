@@ -1072,33 +1072,15 @@ def _bad_registry_rows() -> "list[tuple[str, str]]":
     and ``check_ghost_projects`` owns it. Two checks claiming the same row
     would have the user fixing it twice.
     """
-    from pathlib import Path as _P
-
-    from mcp_server._project_inventory import enumerate_projects
-    from mcp_server.paths import get_global_home, is_invalid_project_root
-
-    try:
-        home = _P(get_global_home()).resolve()
-    except Exception:  # noqa: BLE001 — a doctor check must not traceback
-        return []
+    from mcp_server._project_inventory import enumerate_projects, registry_path_problem
 
     bad: list[tuple[str, str]] = []
     for e in enumerate_projects():
         if not e.in_global_db or not e.canonical_path:
             continue
-        raw = e.canonical_path
-        try:
-            path = _P(raw).resolve()
-        except Exception:  # noqa: BLE001
-            continue
-        if path == home or home in path.parents:
-            bad.append((raw, "a codevira data directory, not a project"))
-            continue
-        if not path.is_dir():
-            continue  # a ghost — check_ghost_projects owns it
-        reason = is_invalid_project_root(path)
+        reason = registry_path_problem(e.canonical_path)
         if reason:
-            bad.append((raw, reason.rstrip(".")))
+            bad.append((e.canonical_path, reason))
     return bad
 
 

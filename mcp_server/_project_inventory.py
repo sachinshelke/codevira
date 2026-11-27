@@ -63,6 +63,35 @@ def is_rebuildable_cache_file(relative: Path) -> bool:
     return name in REBUILDABLE_FILE_NAMES
 
 
+def registry_path_problem(raw: str) -> str | None:
+    """Why a registered path can never be a project, or None.
+
+    Shared by doctor's registry check and the automatic registry cleanup so the
+    two can never disagree. Two kinds:
+
+      1. A path inside codevira's OWN home: a data directory registered as
+         though it were a project (an old registration bug).
+      2. An existing path refused by ``is_invalid_project_root`` ($HOME, a
+         system directory).
+
+    A path that is simply gone returns None: that is a ghost/orphan, handled
+    by the rules that know whether memory still belongs to it.
+    """
+    from mcp_server.paths import get_global_home, is_invalid_project_root
+
+    try:
+        home = Path(get_global_home()).resolve()
+        path = Path(raw).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if path == home or home in path.parents:
+        return "a codevira data directory, not a project"
+    if not path.is_dir():
+        return None
+    reason = is_invalid_project_root(path)
+    return reason.rstrip(".") if reason else None
+
+
 def non_cache_entries(directory: Path) -> list[str]:
     """Everything under ``directory`` that is NOT a pure cache file.
 

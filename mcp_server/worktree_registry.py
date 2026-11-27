@@ -417,6 +417,12 @@ def plan_registry_cleanup(protect_slugs: set[str] | None = None) -> CleanupPlan:
         holder = slug_by_key if slug_by_key in memory_dirs else meta_owner.get(path)
         if path in worktree_paths:
             plan.remove_rows.append({**row, "why": "linked git worktree"})
+        elif _invalid_root(path):
+            # e.g. a row naming codevira's OWN data dir (an old registration
+            # bug). Only the row goes; no directory is touched by this rule.
+            plan.remove_rows.append(
+                {**row, "why": f"cannot be a project: {_invalid_root(path)}"}
+            )
         elif not _path_exists(path):
             if holder:
                 plan.keep_rows.append(
@@ -429,6 +435,13 @@ def plan_registry_cleanup(protect_slugs: set[str] | None = None) -> CleanupPlan:
         else:
             plan.keep_rows.append({**row, "why": "existing project"})
     return plan
+
+
+def _invalid_root(path: str) -> str | None:
+    """Why ``path`` can never be a project (the rule doctor reports), or None."""
+    from mcp_server._project_inventory import registry_path_problem
+
+    return registry_path_problem(path)
 
 
 def _write_manifest(plan: CleanupPlan, removed: dict[str, Any]) -> Path | None:

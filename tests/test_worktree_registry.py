@@ -740,3 +740,29 @@ def test_cleanup_rechecks_a_dir_right_before_deleting_it(home, monkeypatch):
     assert [d["slug"] for d in result["plan"]["remove_dirs"]] == [victim.name]
     assert (victim / "decisions.jsonl").is_file()
     assert result["removed"]["dirs"] == []
+
+
+def test_cleanup_drops_a_row_naming_codeviras_own_data_dir_and_keeps_the_dir(home):
+    """An old registration bug stored a project's DATA dir as a project path.
+    Only that row goes; the directory is the real project's memory and stays."""
+    from mcp_server import worktree_registry as w
+    from mcp_server.doctor import _bad_registry_rows
+
+    real = home.parent / "realproj"
+    (real / ".git").mkdir(parents=True)
+    data = home / "projects" / paths._sanitize_path_key(real)
+    data.mkdir(parents=True)
+    (data / "decisions.jsonl").write_text('{"id": "D1"}\n')
+    (data / "config.yaml").write_text("project:\n  name: realproj\n")
+    _db(home, [(str(real), "realproj"), (str(data), "realproj-dup")])
+
+    assert [p for p, _ in _bad_registry_rows()] == [str(data)]
+    plan = w.plan_registry_cleanup().to_dict()
+    assert [r["path"] for r in plan["remove_rows"]] == [str(data)]
+    assert plan["remove_dirs"] == []
+
+    w.run_registry_cleanup(force=True)
+    assert (data / "decisions.jsonl").is_file()
+    assert _bad_registry_rows() == []
+    left = [r["path"] for r in w._read_rows(paths.get_global_db_path())]
+    assert left == [str(real)]

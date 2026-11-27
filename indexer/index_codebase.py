@@ -62,77 +62,90 @@ _CIRCUIT_OPEN_THRESHOLD = 3  # consecutive failures before opening
 _CIRCUIT_BACKOFF_INITIAL = 60.0  # 1 minute
 _CIRCUIT_BACKOFF_CAP = 1800.0  # 30 minutes
 
-# Module-level state — bounded; never grows.
+# State is per PROJECT: one daemon process serves many, and a project whose
+# reindex keeps failing (disk full, permission lost) must not switch off
+# every other project's watcher. stdio has exactly one project, keyed ``None``
+# (the request ContextVar is never set there), so its behaviour is unchanged.
+# Bounded: one small record per project the daemon has served.
 _watcher_circuit_lock = threading.Lock()
-_watcher_circuit_failures: int = 0
-_watcher_circuit_next_retry_at: float = 0.0
-_watcher_circuit_last_error: str = ""
+
+
+class _Circuit:
+    __slots__ = ("failures", "next_retry_at", "last_error")
+
+    def __init__(self) -> None:
+        self.failures = 0
+        self.next_retry_at = 0.0
+        self.last_error = ""
+
+
+_circuits: dict[Path | None, _Circuit] = {}
+
+
+def _circuit() -> _Circuit:
+    """This project's breaker state. Call with ``_watcher_circuit_lock`` held."""
+    from mcp_server.paths import current_request_project
+
+    key = current_request_project()
+    state = _circuits.get(key)
+    if state is None:
+        state = _circuits[key] = _Circuit()
+    return state
 
 
 def watcher_circuit_status() -> dict:
     """Snapshot of the circuit breaker state for ``codevira doctor`` /
     diagnostics. Always returns a dict; never raises."""
     with _watcher_circuit_lock:
+        c = _circuit()
         now = time.time()
-        is_open = (
-            _watcher_circuit_failures >= _CIRCUIT_OPEN_THRESHOLD
-            and now < _watcher_circuit_next_retry_at
-        )
+        is_open = c.failures >= _CIRCUIT_OPEN_THRESHOLD and now < c.next_retry_at
         return {
             "open": is_open,
-            "consecutive_failures": _watcher_circuit_failures,
-            "seconds_until_retry": max(
-                0.0,
-                _watcher_circuit_next_retry_at - now,
-            )
-            if is_open
-            else 0.0,
-            "last_error": _watcher_circuit_last_error,
+            "consecutive_failures": c.failures,
+            "seconds_until_retry": max(0.0, c.next_retry_at - now) if is_open else 0.0,
+            "last_error": c.last_error,
         }
 
 
 def _watcher_circuit_should_run() -> bool:
     """Return True if the circuit is closed (or half-open)."""
     with _watcher_circuit_lock:
-        if _watcher_circuit_failures < _CIRCUIT_OPEN_THRESHOLD:
+        c = _circuit()
+        if c.failures < _CIRCUIT_OPEN_THRESHOLD:
             return True
-        return time.time() >= _watcher_circuit_next_retry_at
+        return time.time() >= c.next_retry_at
 
 
 def _watcher_circuit_record_success() -> None:
     """A successful reindex resets the circuit."""
-    global \
-        _watcher_circuit_failures, \
-        _watcher_circuit_next_retry_at, \
-        _watcher_circuit_last_error
     with _watcher_circuit_lock:
-        _watcher_circuit_failures = 0
-        _watcher_circuit_next_retry_at = 0.0
-        _watcher_circuit_last_error = ""
+        c = _circuit()
+        c.failures = 0
+        c.next_retry_at = 0.0
+        c.last_error = ""
 
 
 def _watcher_circuit_record_failure(err: BaseException) -> None:
     """Increment failure count + compute backoff."""
-    global \
-        _watcher_circuit_failures, \
-        _watcher_circuit_next_retry_at, \
-        _watcher_circuit_last_error
     with _watcher_circuit_lock:
-        _watcher_circuit_failures += 1
-        _watcher_circuit_last_error = f"{type(err).__name__}: {err}"
-        if _watcher_circuit_failures >= _CIRCUIT_OPEN_THRESHOLD:
+        c = _circuit()
+        c.failures += 1
+        c.last_error = f"{type(err).__name__}: {err}"
+        if c.failures >= _CIRCUIT_OPEN_THRESHOLD:
             # Geometric backoff: 60s, 120s, 240s, … capped at 30 min.
-            extra = _watcher_circuit_failures - _CIRCUIT_OPEN_THRESHOLD
+            extra = c.failures - _CIRCUIT_OPEN_THRESHOLD
             backoff = min(
                 _CIRCUIT_BACKOFF_INITIAL * (2**extra),
                 _CIRCUIT_BACKOFF_CAP,
             )
-            _watcher_circuit_next_retry_at = time.time() + backoff
+            c.next_retry_at = time.time() + backoff
 
 
 def reset_watcher_circuit() -> None:
     """Tests only; production never calls this."""
-    _watcher_circuit_record_success()
+    with _watcher_circuit_lock:
+        _circuits.clear()
 
 
 def _project_root() -> Path:
@@ -408,6 +421,29 @@ def _print_decisions(console, result: dict, verbose: bool) -> None:
 _INDEX_LOCK_POLL_SECONDS = 0.1
 
 
+_project_index_locks: dict[Path, threading.Lock] = {}
+_project_index_locks_guard = threading.Lock()
+
+
+def _in_process_index_lock() -> threading.Lock:
+    """The in-process half of :func:`index_write_guard`.
+
+    stdio: the one global lock, exactly as before. Daemon: one lock PER PROJECT,
+    so a long rebuild of project A cannot make project B's watcher wait (the
+    cross-process file lock is already per project).
+    """
+    from mcp_server.paths import current_request_project
+
+    root = current_request_project()
+    if root is None:
+        return _index_write_lock
+    with _project_index_locks_guard:
+        lock = _project_index_locks.get(root)
+        if lock is None:
+            lock = _project_index_locks[root] = threading.Lock()
+        return lock
+
+
 @contextlib.contextmanager
 def index_write_guard(timeout: float | None = None) -> Iterator[bool]:
     """Hold the right to write this project's graph.db.
@@ -430,7 +466,7 @@ def index_write_guard(timeout: float | None = None) -> Iterator[bool]:
         False only when ``timeout`` expired; the body then runs WITHOUT the
         cross-process lock and must decide what to do about that.
     """
-    with _index_write_lock:
+    with _in_process_index_lock():
         fd = _open_index_lock()
         if fd is None:
             yield True
@@ -709,6 +745,13 @@ class ReindexCoalescer:
 
     def __init__(self, quiet: bool) -> None:
         self._quiet = quiet
+        # The project this watcher belongs to. Timers fire on fresh threads
+        # (and watchdog calls request() from its own), neither of which carries
+        # the request that started the watcher, so the root is captured here
+        # and re-bound around every run. None in stdio: nothing changes there.
+        from mcp_server.paths import current_request_project
+
+        self._root = current_request_project()
         self._lock = threading.Lock()
         self._timer: threading.Timer | None = None
         self._running = False
@@ -733,10 +776,20 @@ class ReindexCoalescer:
         """(Re)start the one timer. Call with ``_lock`` held."""
         if self._timer is not None:
             self._timer.cancel()
-        self._timer = threading.Timer(delay, self._run)
+        self._timer = threading.Timer(delay, self._run_bound)
         self._timer.name = WATCHER_THREAD_NAME
         self._timer.daemon = True
         self._timer.start()
+
+    def _run_bound(self) -> None:
+        """Timer entry point: run one pass bound to this watcher's project."""
+        if self._root is None:
+            self._run()
+            return
+        from mcp_server.paths import bound_project
+
+        with bound_project(self._root):
+            self._run()
 
     def _run(self) -> None:
         with self._lock:
@@ -865,6 +918,8 @@ def start_background_watcher(quiet: bool = True):
 
     observer = Observer()
     observer.daemon = True
+    # Kept so stop_background_watcher() can cancel a pending reindex too.
+    observer.codevira_coalescer = coalescer  # type: ignore[attr-defined]
     handler = DebouncedHandler()
 
     scheduled = 0
@@ -885,6 +940,26 @@ def start_background_watcher(quiet: bool = True):
         _watcher_logger.warning("No valid watched_dirs found — watcher not started")
 
     return observer
+
+
+def stop_background_watcher(observer) -> None:
+    """Stop a watcher from :func:`start_background_watcher`, pending pass included.
+
+    ``observer.stop()`` alone leaves a debounce timer that can still fire and
+    reindex after the watcher is gone. The shared daemon stops idle watchers
+    and starts them again on demand, so a leftover timer would be a reindex
+    nobody asked for. Never raises.
+    """
+    if observer is None:
+        return
+    try:
+        coalescer = getattr(observer, "codevira_coalescer", None)
+        if coalescer is not None:
+            coalescer.cancel()
+        observer.stop()
+        observer.join(timeout=2.0)
+    except Exception as exc:  # noqa: BLE001 — shutdown must not raise
+        _watcher_logger.debug("stop_background_watcher: %s", exc)
 
 
 def cmd_watch():
@@ -967,7 +1042,13 @@ def start_background_full_index(callback=None) -> "threading.Thread":
                 except Exception:
                     pass
 
-    t = threading.Thread(target=_run, daemon=True, name="codevira-bg-index")
+    # A new thread starts with an empty context; carry the request's project
+    # (daemon) so cmd_full_rebuild indexes the right one. No-op in stdio.
+    from mcp_server.paths import with_current_project
+
+    t = threading.Thread(
+        target=with_current_project(_run), daemon=True, name="codevira-bg-index"
+    )
     t.start()
     return t
 

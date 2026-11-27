@@ -60,6 +60,77 @@ def get_init_progress() -> dict:
     return prog
 
 
+def _prepare_init(root: Path, data_dir: Path) -> str:
+    """Shared first half of auto-init: gate, self-heal, "is the graph built?".
+
+    Returns ``"inert"`` (project not opted in: touch nothing), ``"ready"``
+    (config + non-empty graph already exist) or ``"needs_init"`` (heavy init
+    must run). Used by the stdio path and the per-project daemon path alike.
+    """
+    from mcp_server.paths import is_invalid_project_root
+
+    # Bug 21a (rc.4): self-heal the cheap pieces (config.yaml +
+    # metadata.json + global.db.projects row) SYNCHRONOUSLY before
+    # deciding whether heavy background init is needed. Pre-fix the
+    # whole init ran on a daemon thread; if the MCP server exited
+    # before that thread finished (a brief tool call from a
+    # short-lived AI session), the data dir was left "ghost"
+    # — present on disk, absent from inventory.
+    #
+    # Refuse system top-levels FIRST (same v1.8.1 guard as the heavy
+    # path uses) — we don't want to repair-bootstrap $HOME etc.
+    rejection = is_invalid_project_root(root)
+
+    # Opt-in gate (v3.7.0, D1-D4): don't bootstrap the centralized store
+    # for a project the user never `codevira init`-ed (unless auto_adopt
+    # mode). No config.yaml / metadata.json / global.db row / background
+    # index — the project stays inert. This is what makes a single global
+    # MCP registration stop auto-adopting every project it merely touches.
+    # Deliberately does NOT set _init_started, so a `codevira init` later
+    # in this process is picked up on the next tool call (init invalidates
+    # the opt-in cache). See mcp_server/opt_in.py.
+    from mcp_server.opt_in import activation_allowed
+
+    if not activation_allowed(root):
+        return "inert"
+
+    if not rejection:
+        try:
+            from mcp_server._repair_init import repair_incomplete_init
+
+            repair_incomplete_init(data_dir, root)
+        except Exception as e:
+            logger.warning("Bug 21a self-heal skipped: %s", e)
+
+    # After self-heal, config.yaml + metadata.json + global.db row are
+    # in place (assuming detection didn't fail). The remaining question
+    # is whether HEAVY init (graph + semantic index) is also done.
+    # P0-B (rc.5): "graph.db exists" isn't enough — an empty graph file
+    # (from a prior interrupted init or sqlite-bootstrap-only path) means
+    # tools like get_node and query_graph will still return found=false.
+    # Treat empty graph as "needs heavy build" so the auto-trigger fires.
+    graph_db = data_dir / "graph" / "graph.db"
+    graph_has_nodes = False
+    if graph_db.is_file():
+        try:
+            import sqlite3 as _sqlite3
+
+            _conn = _sqlite3.connect(str(graph_db))
+            try:
+                row = _conn.execute("SELECT COUNT(*) FROM nodes").fetchone()
+                graph_has_nodes = bool(row and row[0] > 0)
+            except Exception:
+                # nodes table doesn't exist yet — needs build.
+                graph_has_nodes = False
+            finally:
+                _conn.close()
+        except Exception:
+            graph_has_nodes = False
+    if (data_dir / "config.yaml").is_file() and graph_has_nodes:
+        return "ready"
+    return "needs_init"
+
+
 def ensure_project_initialized(project_root: Path | None = None) -> InitStatus:
     """Check if the project is initialized; auto-init in background if not.
 
@@ -73,6 +144,11 @@ def ensure_project_initialized(project_root: Path | None = None) -> InitStatus:
         InitStatus with ready/indexing flags and progress counts.
     """
     global _init_started, _indexing_thread, _start_time
+
+    from mcp_server.paths import is_daemon_mode
+
+    if is_daemon_mode():
+        return _ensure_initialized_daemon(project_root)
 
     # Fast path — init thread already started this process
     if _init_started:
@@ -98,74 +174,15 @@ def ensure_project_initialized(project_root: Path | None = None) -> InitStatus:
                     total_files=_progress["total_files"],
                 )
 
-        from mcp_server.paths import (
-            get_project_root,
-            get_data_dir,
-            is_invalid_project_root,
-        )
+        from mcp_server.paths import get_project_root, get_data_dir
 
         root = project_root or get_project_root()
         data_dir = get_data_dir()
 
-        # Bug 21a (rc.4): self-heal the cheap pieces (config.yaml +
-        # metadata.json + global.db.projects row) SYNCHRONOUSLY before
-        # deciding whether heavy background init is needed. Pre-fix the
-        # whole init ran on a daemon thread; if the MCP server exited
-        # before that thread finished (a brief tool call from a
-        # short-lived AI session), the data dir was left "ghost"
-        # — present on disk, absent from inventory.
-        #
-        # Refuse system top-levels FIRST (same v1.8.1 guard as the heavy
-        # path uses) — we don't want to repair-bootstrap $HOME etc.
-        rejection = is_invalid_project_root(root)
-
-        # Opt-in gate (v3.7.0, D1-D4): don't bootstrap the centralized store
-        # for a project the user never `codevira init`-ed (unless auto_adopt
-        # mode). No config.yaml / metadata.json / global.db row / background
-        # index — the project stays inert. This is what makes a single global
-        # MCP registration stop auto-adopting every project it merely touches.
-        # Deliberately does NOT set _init_started, so a `codevira init` later
-        # in this process is picked up on the next tool call (init invalidates
-        # the opt-in cache). See mcp_server/opt_in.py.
-        from mcp_server.opt_in import activation_allowed
-
-        if not activation_allowed(root):
+        verdict = _prepare_init(root, data_dir)
+        if verdict == "inert":
             return InitStatus(ready=False, indexing=False)
-
-        if not rejection:
-            try:
-                from mcp_server._repair_init import repair_incomplete_init
-
-                repair_incomplete_init(data_dir, root)
-            except Exception as e:
-                logger.warning("Bug 21a self-heal skipped: %s", e)
-
-        # After self-heal, config.yaml + metadata.json + global.db row are
-        # in place (assuming detection didn't fail). The remaining question
-        # is whether HEAVY init (graph + semantic index) is also done.
-        # P0-B (rc.5): "graph.db exists" isn't enough — an empty graph file
-        # (from a prior interrupted init or sqlite-bootstrap-only path) means
-        # tools like get_node and query_graph will still return found=false.
-        # Treat empty graph as "needs heavy build" so the auto-trigger fires.
-        graph_db = data_dir / "graph" / "graph.db"
-        graph_has_nodes = False
-        if graph_db.is_file():
-            try:
-                import sqlite3 as _sqlite3
-
-                _conn = _sqlite3.connect(str(graph_db))
-                try:
-                    row = _conn.execute("SELECT COUNT(*) FROM nodes").fetchone()
-                    graph_has_nodes = bool(row and row[0] > 0)
-                except Exception:
-                    # nodes table doesn't exist yet — needs build.
-                    graph_has_nodes = False
-                finally:
-                    _conn.close()
-            except Exception:
-                graph_has_nodes = False
-
-        if (data_dir / "config.yaml").is_file() and graph_has_nodes:
+        if verdict == "ready":
             _init_started = True
             with _progress_lock:
                 _progress["status"] = "ready"
@@ -191,6 +208,68 @@ def ensure_project_initialized(project_root: Path | None = None) -> InitStatus:
         # is tracked via _progress["status"], not this flag.
 
         return InitStatus(ready=False, indexing=True)
+
+
+# Daemon mode: ONE process, many projects, so "init already started" is a fact
+# about a project, not about the process. The stdio globals above would let the
+# first project's init mark every later project as done (and its progress leak
+# into theirs), so the daemon keeps one record per project root instead.
+_daemon_inits: dict[Path, dict] = {}
+
+
+def _daemon_status(rec: dict) -> InitStatus:
+    with _progress_lock:
+        status = rec["progress"]["status"]
+        return InitStatus(
+            ready=(status == "ready"),
+            indexing=(status == "indexing"),
+            files_indexed=rec["progress"]["files_indexed"],
+            total_files=rec["progress"]["total_files"],
+        )
+
+
+def _ensure_initialized_daemon(project_root: Path | None) -> InitStatus:
+    """Per-project twin of :func:`ensure_project_initialized` (daemon only)."""
+    from mcp_server.paths import (
+        get_data_dir,
+        get_project_root,
+        with_current_project,
+    )
+
+    root = project_root or get_project_root()
+    rec = _daemon_inits.get(root)
+    if rec is not None:
+        return _daemon_status(rec)
+
+    with _init_lock:
+        rec = _daemon_inits.get(root)
+        if rec is not None:
+            return _daemon_status(rec)
+        data_dir = get_data_dir()
+        verdict = _prepare_init(root, data_dir)
+        if verdict == "inert":
+            # Deliberately not recorded: a later `codevira init` is picked up.
+            return InitStatus(ready=False, indexing=False)
+        progress: dict = {
+            "status": "ready" if verdict == "ready" else "initializing",
+            "files_indexed": 0,
+            "total_files": 0,
+            "elapsed_seconds": 0.0,
+            "error": None,
+        }
+        rec = {"progress": progress}
+        _daemon_inits[root] = rec
+        if verdict == "needs_init":
+            logger.info("Project not initialized. Starting auto-init for %s", root)
+            # The thread starts with an EMPTY context; without the wrapper its
+            # get_project_root() calls would find no project at all.
+            threading.Thread(
+                target=with_current_project(_run_background_init),
+                args=(root, data_dir, progress),
+                daemon=True,
+                name="codevira-auto-init",
+            ).start()
+        return _daemon_status(rec)
 
 
 def _run_background_init(

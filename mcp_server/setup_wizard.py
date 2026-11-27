@@ -959,7 +959,9 @@ def _ghost_advisory_for_current_project() -> str:
         has_metadata = (d / "metadata.json").is_file()
         if has_config and has_metadata:
             # Also check graph has nodes (ghost variant where graph empty)
-            graph_db = d / "graph" / "graph.db"
+            from mcp_server.paths import get_graph_dir
+
+            graph_db = get_graph_dir() / "graph.db"
             if not graph_db.is_file():
                 return "this project has no graph index yet — run `codevira index`."
             return ""

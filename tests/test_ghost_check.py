@@ -249,22 +249,24 @@ class TestStaleHintPointsAtPrune:
     def test_fix_history_shell_is_not_counted_as_removable_stale(
         self, tmp_path, monkeypatch
     ):
-        """THE REPRO: a >10 KB stale dir (fix-history shell) is NOT counted.
+        """THE REPRO: a >10 KB stale dir prune skips is NOT counted.
 
         Doctor must not advertise a tidy that removes nothing — a stale dir
-        prune skips must not appear in doctor's stale count.
+        prune skips must not appear in doctor's stale count. (4.3.0: a
+        ``fixes.db``-only shell is pure rebuildable cache and prune DOES
+        remove it at any size, so the skipped dir here holds an unrecognised
+        file instead — see ``test_cache_only_shell_is_removable_at_any_size``.)
         """
         home = tmp_path / ".codevira"
         pdir = home / "projects"
         pdir.mkdir(parents=True)
         # One removable empty stale dir (≤10 KB, bare).
         (pdir / "empty-stale").mkdir()
-        # One NON-removable stale dir: graph/fixes.db only (no graph.db), and
-        # deliberately >10 KB so prune's size guard skips it. This is exactly
-        # the ~/.codevira/projects/ shape that produced the 4.0.0 mismatch.
+        # One NON-removable stale dir: an unrecognised file (so not a pure
+        # cache), deliberately >10 KB so prune's size guard skips it.
         fixhist = pdir / "fixhist-stale"
         (fixhist / "graph").mkdir(parents=True)
-        (fixhist / "graph" / "fixes.db").write_bytes(b"\x00" * (11 * 1024))
+        (fixhist / "graph" / "other.bin").write_bytes(b"\x00" * (11 * 1024))
         _patch_home(monkeypatch, home)
 
         entries = enumerate_projects()
@@ -278,6 +280,20 @@ class TestStaleHintPointsAtPrune:
         # Doctor surfaces ONLY the 1 removable dir, never the raw stale=2.
         assert "1 stale" in result.message
         assert "2 stale" not in result.message
+
+    def test_cache_only_shell_is_removable_at_any_size(self, tmp_path, monkeypatch):
+        """4.3.0: a dir holding only ``graph/fixes.db`` is rebuildable cache,
+        so doctor counts it AND prune removes it, however large."""
+        home = tmp_path / ".codevira"
+        pdir = home / "projects"
+        fixhist = pdir / "fixhist"
+        (fixhist / "graph").mkdir(parents=True)
+        (fixhist / "graph" / "fixes.db").write_bytes(b"\x00" * (64 * 1024))
+        _patch_home(monkeypatch, home)
+
+        entries = enumerate_projects()
+        assert len(empty_stale_dirs(entries)) == 1
+        assert "1 stale" in check_ghost_projects().message
 
     def test_doctor_stale_count_equals_what_prune_would_remove(
         self, tmp_path, monkeypatch, capsys
@@ -296,7 +312,7 @@ class TestStaleHintPointsAtPrune:
         for i in range(3):
             fixhist = pdir / f"fixhist-{i}"
             (fixhist / "graph").mkdir(parents=True)
-            (fixhist / "graph" / "fixes.db").write_bytes(b"\x00" * (16 * 1024))
+            (fixhist / "graph" / "other.bin").write_bytes(b"\x00" * (16 * 1024))
         _patch_home(monkeypatch, home)
 
         entries = enumerate_projects()

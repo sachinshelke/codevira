@@ -147,8 +147,8 @@ class TestSlugJoinFallback:
 
     def test_unregistered_fixes_db_dir_stays_stale(self, tmp_path, monkeypatch):
         """A fixes.db-only dir with NO matching registration is still
-        ``stale`` — we must NOT promote it to ghost (that would let
-        ``prune --ghosts`` delete real fix-history)."""
+        ``stale`` — we must NOT promote it to ghost (a ghost may hold real
+        state; fix-history is rebuildable cache and is swept as stale)."""
         home = tmp_path / ".codevira"
         projects_dir = home / "projects"
         projects_dir.mkdir(parents=True)
@@ -161,8 +161,11 @@ class TestSlugJoinFallback:
         entries = enumerate_projects()
         assert len(entries) == 1
         assert entries[0].status == "stale"
-        # It carries real bytes (>10 KB) so it is NOT a prune-removal candidate.
-        assert empty_stale_dirs(entries) == []
+        # 4.3.0: it holds nothing but rebuildable cache (graph/fixes.db), so
+        # it IS a prune-removal candidate whatever its size. It is still never
+        # promoted to ghost.
+        assert [e.slug for e in empty_stale_dirs(entries)] == [entries[0].slug]
+        assert entries[0].cache_only
 
     def test_tracked_fixes_db_dir_is_never_a_prune_candidate(
         self, tmp_path, monkeypatch

@@ -301,7 +301,18 @@ class GlobalDB:
 
     def register_project(
         self, path: str, name: str, language: str, git_remote: str | None = None
-    ) -> None:
+    ) -> bool:
+        """Register (or refresh) a project. Returns False when refused.
+
+        A linked git worktree is never a project: it is a second checkout of
+        its main checkout's project, and one row per worktree is what filled
+        ``codevira projects`` with dozens of dead ``.claude/worktrees/agent-*``
+        entries. Every caller funnels through here, so the rule lives here.
+        """
+        from mcp_server.paths import is_linked_worktree
+
+        if is_linked_worktree(path):
+            return False
         # Ensure git_remote column exists (handles DBs created before v1.6)
         try:
             cols = [
@@ -333,6 +344,7 @@ class GlobalDB:
             (path, name, language, git_remote),
         )
         self.conn.commit()
+        return True
 
     def get_project_count(self) -> int:
         row = self.conn.execute("SELECT COUNT(*) FROM projects").fetchone()

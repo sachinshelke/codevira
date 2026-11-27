@@ -62,9 +62,9 @@ def _load_code_graph_edges(file_paths: set[str]) -> list[tuple[str, str]]:
     try:
         import sqlite3
 
-        from mcp_server.paths import get_data_dir
+        from mcp_server.paths import get_graph_dir
 
-        db = get_data_dir() / "graph" / "graph.db"
+        db = get_graph_dir() / "graph.db"
         if not db.is_file():
             return []
         conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)

@@ -94,7 +94,14 @@ def _prepare_init(root: Path, data_dir: Path) -> str:
     if not activation_allowed(root):
         return "inert"
 
-    if not rejection:
+    # A linked git worktree is not a project: its bookkeeping (config,
+    # metadata, the global.db row) belongs to the main checkout and is the
+    # main checkout's own session's job. Only the worktree's graph is built.
+    from mcp_server.paths import get_graph_dir, is_linked_worktree
+
+    linked = is_linked_worktree(root)
+
+    if not rejection and not linked:
         try:
             from mcp_server._repair_init import repair_incomplete_init
 
@@ -109,7 +116,7 @@ def _prepare_init(root: Path, data_dir: Path) -> str:
     # (from a prior interrupted init or sqlite-bootstrap-only path) means
     # tools like get_node and query_graph will still return found=false.
     # Treat empty graph as "needs heavy build" so the auto-trigger fires.
-    graph_db = data_dir / "graph" / "graph.db"
+    graph_db = get_graph_dir() / "graph.db"
     graph_has_nodes = False
     if graph_db.is_file():
         try:
@@ -313,26 +320,39 @@ def _run_background_init(
         # This runs on a background thread: the folder may have been moved or
         # renamed since the thread started, and mkdir(parents=True) would
         # silently rebuild it. Refuse (caught below; no crash-log entry).
-        from mcp_server.paths import mkdir_in_project, require_project_root
+        from mcp_server.paths import (
+            get_cache_dir,
+            is_linked_worktree,
+            mkdir_in_project,
+            require_project_root,
+        )
 
         require_project_root(project_root)
-        for _sub in ("graph", "codeindex", "logs"):
-            mkdir_in_project(data_dir / _sub, project_root)
+        # A linked worktree builds only its own graph cache; the project's
+        # config / metadata / registration belong to the main checkout.
+        linked = is_linked_worktree(project_root)
+        cache_dir = get_cache_dir(project_root) if linked else data_dir
+        for _sub in (
+            ("graph", "codeindex") if linked else ("graph", "codeindex", "logs")
+        ):
+            mkdir_in_project(cache_dir / _sub, project_root)
 
-        # Step 3: Write config.yaml
-        _write_config(data_dir, detected, project_root)
+        if not linked:
+            # Step 3: Write config.yaml
+            _write_config(data_dir, detected, project_root)
 
-        # Step 4: Write metadata.json (centralized storage marker)
-        _write_metadata(data_dir, project_root)
+            # Step 4: Write metadata.json (centralized storage marker)
+            _write_metadata(data_dir, project_root)
 
-        # Invalidate the data-dir cache so get_data_dir() now returns the newly
-        # created centralized directory instead of the pre-init default path.
-        from mcp_server.paths import invalidate_data_dir_cache
+            # Invalidate the data-dir cache so get_data_dir() now returns the
+            # newly created centralized directory instead of the pre-init
+            # default path.
+            from mcp_server.paths import invalidate_data_dir_cache
 
-        invalidate_data_dir_cache(project_root)
+            invalidate_data_dir_cache(project_root)
 
-        # Step 5: Register in global.db
-        _register_global(data_dir, project_root, detected)
+            # Step 5: Register in global.db
+            _register_global(data_dir, project_root, detected)
 
         # Step 6: Generate graph (fast — no ML deps required)
         _update_progress(progress, status="indexing")
@@ -340,7 +360,7 @@ def _run_background_init(
             from indexer.graph_generator import generate_graph_sqlite
 
             generate_graph_sqlite(
-                str(project_root), str(data_dir / "graph" / "graph.db")
+                str(project_root), str(cache_dir / "graph" / "graph.db")
             )
             logger.info("Auto-init: graph generated for %s", project_root)
         except Exception as e:
@@ -443,8 +463,15 @@ def _write_metadata(data_dir: Path, project_root: Path) -> None:
     """Write metadata.json so the centralized dir is recognized."""
     import json
     from datetime import datetime, timezone
-    from mcp_server.paths import _sanitize_path_key, _get_git_remote_url
+    from mcp_server.paths import (
+        _sanitize_path_key,
+        _get_git_remote_url,
+        linked_worktree_main,
+    )
 
+    # The metadata describes the PROJECT, which for a linked worktree is its
+    # main checkout (the data dir it is written into is the main's).
+    project_root = linked_worktree_main(project_root) or project_root
     metadata = {
         "path_key": _sanitize_path_key(project_root),
         "git_remote": _get_git_remote_url(project_root),

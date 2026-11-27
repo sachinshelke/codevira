@@ -28,9 +28,69 @@ A row can carry multiple flags simultaneously (e.g. tracked + has-data-dir).
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
+
+#: The ONLY files a project data dir may hold and still count as pure cache.
+#: Each is rebuilt from the repo (``codevira index`` / the next git scan);
+#: nothing here is memory. Anything NOT listed is treated as memory and kept.
+REBUILDABLE_FILE_NAMES = frozenset(
+    {
+        "graph.db",  # code graph
+        "fixes.db",  # git fix history (rescanned from git log)
+        "hash-cache.db",  # file-hash change detection
+        "index.lock",  # reindex lock file (no content)
+        ".DS_Store",  # Finder litter
+    }
+)
+#: SQLite side files of a database in :data:`REBUILDABLE_FILE_NAMES`.
+_SQLITE_SIDE_SUFFIXES = ("-wal", "-shm", "-journal")
+#: Directory whose whole subtree is a rebuildable vector index.
+_CODEINDEX_DIRNAME = "codeindex"
+
+
+def is_rebuildable_cache_file(relative: Path) -> bool:
+    """True when ``relative`` (path inside a project data dir) is a pure cache file."""
+    if _CODEINDEX_DIRNAME in relative.parts[:-1]:
+        return True
+    name = relative.name
+    for suffix in _SQLITE_SIDE_SUFFIXES:
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+            break
+    return name in REBUILDABLE_FILE_NAMES
+
+
+def non_cache_entries(directory: Path) -> list[str]:
+    """Everything under ``directory`` that is NOT a pure cache file.
+
+    Empty list means the directory holds only rebuildable cache (or nothing).
+    A symlink, or any file the allow-list does not name, is reported, so
+    anything unexpected is kept rather than deleted. Unreadable -> reported
+    as ``"<unreadable>"`` (keep).
+    """
+    found: list[str] = []
+    try:
+        for dirpath, dirnames, filenames in os.walk(directory, followlinks=False):
+            here = Path(dirpath)
+            for d in dirnames:
+                if (here / d).is_symlink():
+                    found.append(str((here / d).relative_to(directory)))
+            for f in filenames:
+                full = here / f
+                rel = full.relative_to(directory)
+                if full.is_symlink() or not is_rebuildable_cache_file(rel):
+                    found.append(str(rel))
+    except OSError:
+        found.append("<unreadable>")
+    return sorted(found)
+
+
+def is_cache_only(directory: Path) -> bool:
+    """True when ``directory`` holds nothing but rebuildable cache."""
+    return not non_cache_entries(directory)
 
 
 @dataclass(frozen=True)
@@ -59,6 +119,13 @@ class ProjectEntry:
     # Validity of canonical_path right now
     canonical_path_valid: bool  # exists + not a refused root
 
+    # Added with the worktree registry: a data dir holding only rebuildable
+    # cache; a registry path that is a LINKED git worktree (never a project);
+    # and how many per-worktree caches sit under this project's ``worktrees/``.
+    cache_only: bool = False
+    linked_worktree: bool = False
+    worktree_caches: int = 0
+
     @property
     def status(self) -> str:
         """Single-word classification used by all CLI surfaces.
@@ -70,10 +137,15 @@ class ProjectEntry:
                        but bookkeeping is incomplete
           4. stale   — directory exists but is essentially empty (nothing recognisable)
         """
+        if self.linked_worktree and (self.cache_only or not self.has_data_dir):
+            return "stale"  # a worktree is not a project; hidden, auto-pruned
         if self.in_global_db and self.canonical_path_valid:
             return "tracked"
         if self.in_global_db and not self.canonical_path_valid:
             return "orphan"
+        # A dir of nothing but rebuildable cache is litter, whatever it holds.
+        if self.cache_only:
+            return "stale"
         # No-registration cases — disambiguate by how much real state is on disk.
         has_real_state = (
             self.has_graph
@@ -187,6 +259,7 @@ def enumerate_projects() -> list[ProjectEntry]:
                 size_bytes=0,
                 in_global_db=True,
                 canonical_path_valid=valid,
+                linked_worktree=_is_linked(path),
             )
         )
 
@@ -274,7 +347,33 @@ def _inspect_disk(
         size_bytes=_dir_size(slug_dir),
         in_global_db=in_global_db,
         canonical_path_valid=canonical_path_valid,
+        cache_only=is_cache_only(slug_dir),
+        linked_worktree=bool(canonical_path) and _is_linked(canonical_path),
+        worktree_caches=_count_worktree_caches(slug_dir),
     )
+
+
+def _is_linked(path: str | None) -> bool:
+    """True when ``path`` is a linked git worktree. Never raises."""
+    if not path:
+        return False
+    try:
+        from mcp_server.paths import is_linked_worktree
+
+        return is_linked_worktree(path)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _count_worktree_caches(slug_dir: Path) -> int:
+    """How many per-worktree cache dirs this project holds."""
+    try:
+        from mcp_server.paths import WORKTREE_CACHES_DIRNAME
+
+        root = slug_dir / WORKTREE_CACHES_DIRNAME
+        return sum(1 for c in root.iterdir() if c.is_dir()) if root.is_dir() else 0
+    except OSError:
+        return 0
 
 
 def _dir_size(p: Path) -> int:
@@ -305,10 +404,10 @@ def summarize(entries: list[ProjectEntry]) -> dict:
     return counts
 
 
-# ``codevira prune`` (ghost mode) sweeps a *stale* dir only when it's this
-# small. A bigger stale dir has real bytes on disk — e.g. a fix-history
-# ``graph/fixes.db`` shell (has_graph is False because it's fixes.db, not
-# graph.db, so it classifies 'stale') — that prune will NOT silently delete.
+# ``codevira prune`` (ghost mode) sweeps a *stale* dir when it holds only
+# rebuildable cache (any size), or when it is this small. A bigger stale dir
+# that holds something else has real bytes on disk that prune will NOT silently
+# delete.
 EMPTY_STALE_MAX_BYTES = 10 * 1024
 
 
@@ -330,6 +429,11 @@ def empty_stale_dirs(entries: list[ProjectEntry]) -> list[ProjectEntry]:
     out: list[ProjectEntry] = []
     for e in entries:
         if e.status != "stale" or not e.slug or not e.has_data_dir:
+            continue
+        # A dir of nothing but rebuildable cache is removable at ANY size:
+        # nothing in it is memory (see REBUILDABLE_FILE_NAMES).
+        if e.cache_only:
+            out.append(e)
             continue
         try:
             if e.size_bytes > EMPTY_STALE_MAX_BYTES:

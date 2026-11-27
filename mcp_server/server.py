@@ -2284,6 +2284,15 @@ def main():
     except Exception as e:
         logger.warning("Startup self-heal skipped (non-fatal): %s", e)
 
+    # Collect the caches of git worktrees that no longer exist (background,
+    # throttled to once a day; does nothing when there are none).
+    try:
+        from mcp_server.worktree_registry import start_background_gc
+
+        start_background_gc()
+    except Exception as e:  # noqa: BLE001
+        logger.debug("worktree cache GC not started: %s", e)
+
     # Auto-start background file watcher so the index stays fresh
     # on every file save — no manual trigger or git commit needed.
     #

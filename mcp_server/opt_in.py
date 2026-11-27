@@ -97,7 +97,14 @@ def _centralized_marker(project_root: Path) -> Path | None:
 
 
 def _has_config_marker(root: Path) -> bool:
-    """True iff a ``config.yaml`` exists in the in-repo OR centralized store."""
+    """True iff a ``config.yaml`` exists in the in-repo OR centralized store.
+
+    A linked git worktree is the same project as its main checkout, so the main
+    checkout's opt-in is the worktree's (a worktree is never opted in on its own).
+    """
+    from mcp_server.paths import project_identity_root
+
+    root = project_identity_root(root)
     if _config_marker(root).is_file():
         return True
     centralized = _centralized_marker(root)

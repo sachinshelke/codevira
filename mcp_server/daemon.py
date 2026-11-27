@@ -291,6 +291,13 @@ class ProjectRegistry:
         except Exception as exc:  # noqa: BLE001
             logger.warning("startup self-heal for %s skipped: %s", root, exc)
         try:
+            # Background thread with this project bound; throttled per project.
+            from mcp_server.worktree_registry import start_background_gc
+
+            start_background_gc(root)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("worktree cache GC for %s not started: %s", root, exc)
+        try:
             from mcp_server.opt_in import project_folder_gate
 
             project_folder_gate("get_session_context")

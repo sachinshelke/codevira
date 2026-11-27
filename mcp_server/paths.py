@@ -840,6 +840,127 @@ def is_ephemeral_project_path(p: Path) -> bool:
 _data_dir_cache: dict[Path, Path] = {}
 
 
+# ---------------------------------------------------------------------------
+# Linked git worktrees: identity and cache locations
+# ---------------------------------------------------------------------------
+#
+# A linked worktree (``git worktree add``) is a second checkout of the SAME
+# project. Its memory already routes to the main checkout (storage.paths).
+# These helpers give the rebuildable per-checkout state (code graph, semantic
+# index) the matching rule, so a worktree never becomes a project directory of
+# its own under ``~/.codevira/projects/``:
+#
+#   <main-key>/graph/fixes.db                    git fix history, shared
+#   <main-key>/worktrees/<worktree-key>/graph/   this worktree's code graph
+#
+# ``CODEVIRA_WORKTREE_ISOLATED=1`` turns it off: the worktree is then its own
+# project, exactly as before.
+
+#: Subdirectory of a project's data dir that holds per-worktree caches.
+WORKTREE_CACHES_DIRNAME = "worktrees"
+
+
+def linked_worktree_main(project_root: Path | str) -> Path | None:
+    """The main checkout a LINKED worktree belongs to, else ``None``.
+
+    ``None`` for an ordinary checkout, for a worktree whose main checkout is
+    gone, and when ``CODEVIRA_WORKTREE_ISOLATED`` is set. Never raises.
+    """
+    try:
+        from mcp_server.storage.paths import _main_worktree_root
+
+        root = Path(project_root).resolve()
+        main = _main_worktree_root(root).resolve()
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return None if main == root else main
+
+
+def is_linked_worktree(project_root: Path | str) -> bool:
+    """True when ``project_root`` is a linked worktree (never a project itself)."""
+    return linked_worktree_main(project_root) is not None
+
+
+def project_identity_root(project_root: Path | str) -> Path:
+    """The path that identifies the PROJECT: the main checkout for a linked
+    worktree, ``project_root`` itself otherwise."""
+    root = Path(project_root).resolve()
+    return linked_worktree_main(root) or root
+
+
+def worktree_caches_root(main_root: Path | str) -> Path:
+    """``~/.codevira/projects/<main-key>/worktrees/`` -- the only place
+    per-worktree caches live (and the only place GC may delete from).
+
+    Pure path arithmetic: creates nothing.
+    """
+    return (
+        get_global_home()
+        / "projects"
+        / _sanitize_path_key(main_root)
+        / WORKTREE_CACHES_DIRNAME
+    )
+
+
+def worktree_cache_dir(main_root: Path | str, worktree_root: Path | str) -> Path:
+    """The cache dir of one linked worktree. Creates nothing."""
+    return worktree_caches_root(main_root) / _sanitize_path_key(worktree_root)
+
+
+def cache_dir_for_data_dir(data_dir: Path, project_root: Path | None = None) -> Path:
+    """The cache dir that goes with an already-resolved ``data_dir``.
+
+    ``data_dir`` itself for an ordinary checkout; the worktree's own directory
+    under the main project for a linked worktree. Modules that hold their own
+    ``get_data_dir`` reference call this instead of :func:`get_cache_dir`.
+    """
+    try:
+        root = project_root if project_root is not None else get_project_root()
+    except (OSError, ValueError):
+        return data_dir
+    main = linked_worktree_main(root)
+    return data_dir if main is None else worktree_cache_dir(main, root)
+
+
+def get_cache_dir(project_root: Path | None = None) -> Path:
+    """Where this checkout's REBUILDABLE state lives (``graph/``, ``codeindex/``).
+
+    The single place that decides it. For an ordinary checkout that is
+    :func:`get_data_dir` (unchanged); for a linked worktree it is that
+    worktree's own directory under the main project's ``worktrees/``. Creates
+    nothing -- callers that write do their own ``mkdir``.
+    """
+    if project_root is None:
+        # get_data_dir() validates the root and refuses a vanished one.
+        return cache_dir_for_data_dir(get_data_dir())
+    main = linked_worktree_main(project_root)
+    if main is not None:
+        return worktree_cache_dir(main, project_root)
+    # An explicit root: resolve it on its own, not the ambient project's.
+    return _resolve_data_dir(Path(project_root).resolve())
+
+
+def get_graph_dir(project_root: Path | None = None) -> Path:
+    """``<cache dir>/graph`` -- code graph, index lock and the like."""
+    return get_cache_dir(project_root) / "graph"
+
+
+def get_codeindex_dir(project_root: Path | None = None) -> Path:
+    """``<cache dir>/codeindex`` -- the semantic-search vector index."""
+    return get_cache_dir(project_root) / "codeindex"
+
+
+def fix_history_db_path(project_root: Path | str) -> Path:
+    """Where the git fix history lives: shared by a project and its worktrees."""
+    return (
+        get_global_home()
+        / "projects"
+        / _sanitize_path_key(project_identity_root(project_root))
+        / "graph"
+        / "fixes.db"
+    )
+
+
 def invalidate_data_dir_cache(project_root: Path | None = None) -> None:
     """Clear the data-dir cache so the next call re-resolves from disk.
 
@@ -927,13 +1048,17 @@ def get_data_dir() -> Path:
         # scan of every ~/.codevira/projects/*/metadata.json on EVERY call for
         # any not-yet-initialized project — a permanent 100% cache miss on the
         # hot path, the opposite of what the change claimed.
-        if not _store_appeared(project_root):
+        # A linked git worktree is not a project of its own: it shares the main
+        # checkout's data dir (config, logs, playbooks). Only its rebuildable
+        # graph/index caches are per-worktree -- see get_cache_dir().
+        identity = project_identity_root(project_root)
+        if not _store_appeared(identity):
             return cached
-        refreshed = _resolve_data_dir(project_root)
+        refreshed = _resolve_data_dir(identity)
         _data_dir_cache[project_root] = refreshed
         return refreshed
 
-    result = _resolve_data_dir(project_root)
+    result = _resolve_data_dir(project_identity_root(project_root))
     _data_dir_cache[project_root] = result
     return result
 

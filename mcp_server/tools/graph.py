@@ -5,22 +5,32 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from mcp_server.paths import get_data_dir, get_project_root
+from mcp_server.paths import (
+    cache_dir_for_data_dir,
+    get_data_dir,
+    get_project_root,
+)
 from indexer.sqlite_graph import SQLiteGraph
 
 logger = logging.getLogger(__name__)
 
 
 def _graph_dir() -> Path:
-    return get_data_dir() / "graph"
+    return cache_dir_for_data_dir(get_data_dir()) / "graph"
 
 
 def _index_dir() -> Path:
-    return get_data_dir() / "codeindex"
+    return cache_dir_for_data_dir(get_data_dir()) / "codeindex"
 
 
 def _get_db() -> SQLiteGraph:
     db_path = _graph_dir() / "graph.db"
+    if not db_path.is_file():
+        # Nothing indexed yet. A READ must not mint the project's graph
+        # directory (and an empty graph.db) as a side effect: an in-memory
+        # graph answers "not indexed" the same way. Writers (the indexer)
+        # create the real file themselves.
+        return SQLiteGraph(":memory:")
     return SQLiteGraph(db_path)
 
 
@@ -214,9 +224,7 @@ def get_node(file_path: str, full: bool = False) -> dict[str, Any]:
         graph_total_nodes = 0
         graph_db_present = False
         try:
-            from mcp_server.paths import get_data_dir
-
-            graph_db_path = get_data_dir() / "graph" / "graph.db"
+            graph_db_path = _graph_dir() / "graph.db"
             graph_db_present = graph_db_path.is_file()
             if graph_db_present:
                 _db = _get_db()
@@ -377,9 +385,7 @@ def get_impact(
         graph_total_nodes = 0
         graph_db_present = False
         try:
-            from mcp_server.paths import get_data_dir
-
-            graph_db_path = get_data_dir() / "graph" / "graph.db"
+            graph_db_path = _graph_dir() / "graph.db"
             graph_db_present = graph_db_path.is_file()
             if graph_db_present:
                 try:
@@ -630,9 +636,7 @@ def query_graph(
         # responses so MCP consumers can distinguish "unindexed" from
         # a legit empty result set on an indexed file.
         try:
-            from mcp_server.paths import get_data_dir
-
-            graph_db_path = get_data_dir() / "graph" / "graph.db"
+            graph_db_path = _graph_dir() / "graph.db"
             if not graph_db_path.is_file():
                 return {
                     "error": (

@@ -70,6 +70,36 @@ reloads: a 4.2.0 server still running keeps the old behaviour.
   the old centralized dir is keyed by the old path and is not adopted.
   The legacy in-repo to centralized migration no longer copies the roadmap.
 
+- **A git worktree is no longer a project.** Every `git worktree add` (Claude
+  Code makes one per agent under `.claude/worktrees/`) used to get its own
+  entry in `~/.codevira/projects/` and in `codevira projects`: one machine
+  listed 106 projects, 86 of them worktrees, with 165 `*_worktrees_*` cache
+  dirs, 152 for worktrees long gone. A linked worktree now belongs to its main
+  checkout: no top-level project dir, no `global.db` row (`register_project`
+  refuses one), `codevira init` there points you at the main checkout, and the
+  main checkout's opt-in covers its worktrees. Their rebuildable caches (code
+  graph, index lock) live in `<main project dir>/worktrees/<worktree>/graph/`;
+  the git fix history is shared at the main project. Memory already went to the
+  main checkout and does not move. `CODEVIRA_WORKTREE_ISOLATED=1` keeps the old
+  per-worktree behaviour.
+  Cleanup is automatic. At server start (and when the shared daemon first binds
+  a project), in the background and at most once a day per project, caches of
+  worktrees that no longer exist, or untouched for 30 days
+  (`CODEVIRA_WORKTREE_CACHE_TTL_DAYS`), are deleted; a worktree `git` reports as
+  locked, the one in use, and anything that is not rebuildable cache are kept,
+  and nothing outside `worktrees/` is ever touched. Once, on first start after
+  upgrading (and daily after), `~/.codevira/projects/` dirs that are not a
+  tracked project's and hold only `graph.db` / `fixes.db` and their side files,
+  index locks or vector indexes are removed, together with `global.db` rows of
+  worktrees and of paths that no longer exist with no memory under them. A dir
+  holding anything else (a roadmap, decisions, a config, an unknown file) is
+  kept and listed in the manifest `~/.codevira/logs/prune-<time>.json`, which
+  records everything removed. `codevira projects` lists real projects with a
+  worktree-cache count, hides stale and cache-only rows and says how many
+  (`--all` shows them); `codevira doctor` counts the same way. Read-only tools
+  (`get_node`, `get_impact`, `query_graph`, `get_session_context`) no longer
+  create a project's graph directory when nothing is indexed yet.
+
 - **`write_session_log` discarded most of what it was given.** It requires
   `decisions`, `files_changed` and `next_steps`, and since 2.2.0 it stored none
   of them while answering "logged". All three are now kept. Each decision is

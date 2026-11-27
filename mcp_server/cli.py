@@ -88,6 +88,23 @@ def cmd_init() -> None:
         )
         sys.exit(1)
 
+    from mcp_server.paths import linked_worktree_main
+
+    main_checkout = linked_worktree_main(cwd)
+    if main_checkout is not None:
+        print(
+            f"Error: {cwd} is a linked git worktree of {main_checkout}. "
+            "A worktree is not a project of its own: it shares that "
+            "checkout's memory.",
+            file=sys.stderr,
+        )
+        print(
+            f"  → run `codevira init` in {main_checkout}; every worktree of it "
+            "is then covered.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     data_dir = get_data_dir()
 
     print()
@@ -1129,7 +1146,7 @@ def main() -> None:
         "--all",
         action="store_true",
         dest="show_all",
-        help="Include ephemeral test/scratch paths (pytest tmp dirs, /tmp), hidden by default",
+        help="Also show what is hidden by default: ephemeral test/scratch paths (pytest tmp dirs, /tmp) and stale / cache-only rows (git worktrees, leftover caches)",
     )
     # v3.4.0: `projects archive <name>` removes a project from the registry.
     projects_parser.add_argument(
@@ -2486,7 +2503,9 @@ def cmd_reset(
     # Build the list of targets up front so the user sees the FULL plan.
     targets: list[tuple[str, Path]] = []
     if vectors or reset_all:
-        codeindex = data_dir / "codeindex"
+        from mcp_server.paths import get_codeindex_dir
+
+        codeindex = get_codeindex_dir()
         if codeindex.exists():
             try:
                 size_mb = (
@@ -2498,7 +2517,9 @@ def cmd_reset(
             except Exception:
                 targets.append(("vector store (Chroma)", codeindex))
     if graph or reset_all:
-        graph_path = data_dir / "graph"
+        from mcp_server.paths import get_graph_dir
+
+        graph_path = get_graph_dir()
         if graph_path.exists():
             targets.append(
                 ("graph database (decisions / outcomes / prefs / rules)", graph_path)
@@ -2512,12 +2533,12 @@ def cmd_reset(
     decision_count = 0
     outcome_count = 0
     rule_count = 0
-    if (graph or reset_all) and (data_dir / "graph" / "graph.db").is_file():
+    if (graph or reset_all) and (get_graph_dir() / "graph.db").is_file():
         try:
             import sqlite3 as _sqlite3
 
             conn = _sqlite3.connect(
-                f"file:{data_dir / 'graph' / 'graph.db'}?mode=ro", uri=True
+                f"file:{get_graph_dir() / 'graph.db'}?mode=ro", uri=True
             )
             try:
                 for tbl, var in (

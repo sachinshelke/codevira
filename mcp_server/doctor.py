@@ -235,9 +235,9 @@ def check_project_binding() -> CheckResult:
 def check_graph_db() -> CheckResult:
     """C4 — graph.db opens + has the expected tables."""
     try:
-        from mcp_server.paths import get_data_dir
+        from mcp_server.paths import get_graph_dir
 
-        data_dir = get_data_dir()
+        graph_dir = get_graph_dir()
     except Exception as e:  # noqa: BLE001
         return CheckResult(
             "graph_db",
@@ -245,7 +245,7 @@ def check_graph_db() -> CheckResult:
             f"data dir not resolvable: {e}",
             fix_command="codevira init",
         )
-    db_path = data_dir / "graph" / "graph.db"
+    db_path = graph_dir / "graph.db"
     if not db_path.exists():
         return CheckResult(
             "graph_db",

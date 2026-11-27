@@ -105,11 +105,31 @@ _conn_cache_lock = threading.RLock()
 
 
 def _db_path(project_root: Path) -> Path:
-    """Resolve the fixes.db location for a project."""
-    from mcp_server.paths import _sanitize_path_key, get_global_home
+    """Resolve the fixes.db location for a project.
 
-    key = _sanitize_path_key(project_root)
-    return get_global_home() / "projects" / key / "graph" / "fixes.db"
+    A linked git worktree shares its main checkout's history (it is the same
+    repo), so it never gets a directory of its own.
+    """
+    from mcp_server.paths import fix_history_db_path
+
+    return fix_history_db_path(project_root)
+
+
+def _store_may_be_created(project_root: Path) -> bool:
+    """True when a read may open (and so create) this project's fixes.db.
+
+    Yes if it already exists, or the project is opted in; no for a project
+    codevira was never initialised in. Fails open: an unexpected error here
+    must not silence the Anti-Regression read.
+    """
+    try:
+        if _db_path(project_root.resolve()).is_file():
+            return True
+        from mcp_server.opt_in import activation_allowed
+
+        return activation_allowed(project_root)
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def _connect_locked(project_root: Path) -> tuple[sqlite3.Connection, threading.RLock]:
@@ -244,6 +264,11 @@ def lookup(project_root: Path, file_path: str | Path) -> list[dict[str, Any]]:
     until a restart. Self-freshening on read closes that gap without a
     perpetual timer thread.
     """
+    # A READ must not mint the project's data dir: for a project nobody ran
+    # `codevira init` in, the first lookup used to create
+    # ~/.codevira/projects/<key>/graph/fixes.db -- the "ghost" dirs.
+    if not _store_may_be_created(project_root):
+        return []
     _maybe_refresh_on_read(project_root)
 
     if isinstance(file_path, Path):

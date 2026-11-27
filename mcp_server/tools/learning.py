@@ -24,7 +24,7 @@ from typing import Any
 
 import logging
 import os
-from mcp_server.paths import get_data_dir
+from mcp_server.paths import cache_dir_for_data_dir, get_data_dir
 from indexer.sqlite_graph import SQLiteGraph
 
 logger = logging.getLogger(__name__)
@@ -45,7 +45,12 @@ def _supersede_on_record_enabled() -> bool:
 
 
 def _get_db() -> SQLiteGraph:
-    return SQLiteGraph(get_data_dir() / "graph" / "graph.db")
+    db_path = cache_dir_for_data_dir(get_data_dir()) / "graph" / "graph.db"
+    if not db_path.is_file():
+        # Reads must not create the project's graph dir (a ghost) as a side
+        # effect; an in-memory graph answers "no data" identically.
+        return SQLiteGraph(":memory:")
+    return SQLiteGraph(db_path)
 
 
 def get_decision_confidence(

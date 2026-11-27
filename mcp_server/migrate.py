@@ -554,10 +554,10 @@ def _mig_v401_rebuild_import_edges(project_root: Path) -> bool:
     """
     import sqlite3
 
-    from mcp_server.paths import get_data_dir
+    from mcp_server.paths import get_graph_dir
 
     try:
-        db_path = get_data_dir() / "graph" / "graph.db"
+        db_path = get_graph_dir() / "graph.db"
         if not db_path.is_file():
             return False  # nothing indexed yet; auto_init handles first index
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
@@ -877,6 +877,30 @@ def _mig_v430_adopt_centralized_roadmap(project_root: Path) -> bool:
     return adopt_centralized_roadmap(project_root) == "adopted"
 
 
+def _mig_v430_prune_worktree_registry(project_root: Path) -> bool:
+    """Startup hook for :func:`mcp_server.worktree_registry.run_registry_cleanup`.
+
+    Removes what git worktrees left in ``~/.codevira`` before 4.3.0: top-level
+    project dirs that hold only rebuildable cache, and ``global.db`` rows for
+    worktrees or vanished paths. Never touches memory. Throttled to once a day
+    and idempotent, so it is cheap to run on every start. The project being
+    started is always protected.
+    """
+    from mcp_server.paths import _sanitize_path_key, project_identity_root
+    from mcp_server.worktree_registry import run_registry_cleanup
+
+    protect = {_sanitize_path_key(project_identity_root(project_root))}
+    try:
+        from mcp_server.paths import get_data_dir
+
+        protect.add(get_data_dir().name)
+    except Exception:  # noqa: BLE001 -- the key above is the fallback
+        pass
+    out = run_registry_cleanup(protect_slugs=protect)
+    removed = out.get("removed") or {}
+    return bool(removed.get("dirs") or removed.get("rows"))
+
+
 # Ordered ledger of named startup migrations. APPEND new entries; never rename
 # or renumber an existing one — the name is the idempotency key.
 #: Migrations that must run on EVERY start, never sealed by the ledger. They
@@ -887,6 +911,7 @@ _ALWAYS_RERUN = frozenset(
         "v371_recover_orphaned_memory",
         "v380_worktree_memory_merge",
         "v430_adopt_centralized_roadmap",
+        "v430_prune_worktree_registry",
     }
 )
 
@@ -901,6 +926,9 @@ _STARTUP_MIGRATIONS = (
     # the folder, centralized copies do not). Runs every start: an older codevira
     # can recreate the centralized file after the move.
     ("v430_adopt_centralized_roadmap", _mig_v430_adopt_centralized_roadmap),
+    # Then tidy ~/.codevira of what git worktrees left behind (cache-only dirs,
+    # registry rows). Throttled + idempotent; never deletes memory.
+    ("v430_prune_worktree_registry", _mig_v430_prune_worktree_registry),
     ("v370_repair_collisions", _mig_v370_repair_collisions),
     ("v370_merge_driver", _mig_v370_merge_driver),
     ("v370_dedupe_registration", _mig_v370_dedupe_registration),

@@ -390,9 +390,9 @@ def generate_graph_sqlite(
     indexed.
     """
     if not db_path:
-        from mcp_server.paths import get_data_dir
+        from mcp_server.paths import get_graph_dir
 
-        db_path = str(get_data_dir() / "graph" / "graph.db")
+        db_path = str(get_graph_dir() / "graph.db")
 
     db = SQLiteGraph(db_path)
     try:

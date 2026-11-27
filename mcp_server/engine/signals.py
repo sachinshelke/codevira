@@ -114,7 +114,12 @@ class SignalContext:
             from indexer.sqlite_graph import (
                 SQLiteGraph,
             )  # local import — slow on cold path
-            from mcp_server.paths import _sanitize_path_key, get_global_home
+            from mcp_server.paths import (
+                _sanitize_path_key,
+                get_global_home,
+                linked_worktree_main,
+                worktree_cache_dir,
+            )
 
             # 1. v3.0.0 location (preferred).
             v3 = self.project_root / ".codevira-cache" / "graph.sqlite"
@@ -122,8 +127,16 @@ class SignalContext:
                 return SQLiteGraph(v3)
 
             # 2. Centralized location (v1.6+).
-            key = _sanitize_path_key(self.project_root)
-            centralized = get_global_home() / "projects" / key / "graph" / "graph.db"
+            main = linked_worktree_main(self.project_root)
+            if main is not None:  # a linked worktree has its own graph cache
+                cache = worktree_cache_dir(main, self.project_root)
+            else:
+                cache = (
+                    get_global_home()
+                    / "projects"
+                    / _sanitize_path_key(self.project_root)
+                )
+            centralized = cache / "graph" / "graph.db"
             if centralized.exists():
                 return SQLiteGraph(centralized)
 

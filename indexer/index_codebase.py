@@ -11,7 +11,7 @@ import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from mcp_server.paths import get_data_dir, get_project_root
+from mcp_server.paths import cache_dir_for_data_dir, get_data_dir, get_project_root
 from indexer.exclusions import is_excluded_path, walk_project
 from indexer.sqlite_graph import SQLiteGraph
 
@@ -153,9 +153,14 @@ def _project_root() -> Path:
     return get_project_root()
 
 
+def _cache_dir() -> Path:
+    """Where this checkout's rebuildable graph / index live (see paths.get_cache_dir)."""
+    return cache_dir_for_data_dir(get_data_dir())
+
+
 def _index_dir() -> Path:
     # get_data_dir() is cached in paths.py (_data_dir_cache), so this is fast.
-    return get_data_dir() / "codeindex"
+    return _cache_dir() / "codeindex"
 
 
 def _load_config() -> dict:
@@ -490,7 +495,7 @@ def _open_index_lock() -> int | None:
     if fcntl is None:
         return None
     try:
-        path = get_data_dir() / "graph" / "index.lock"
+        path = _cache_dir() / "graph" / "index.lock"
         path.parent.mkdir(parents=True, exist_ok=True)
         return os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
     except (OSError, ValueError) as exc:
@@ -569,7 +574,7 @@ def cmd_full_rebuild(verbose: bool = False, quiet: bool = False):
 
     console = Console(quiet=quiet)
     _index_dir().mkdir(parents=True, exist_ok=True)
-    db = SQLiteGraph(get_data_dir() / "graph" / "graph.db")
+    db = SQLiteGraph(_cache_dir() / "graph" / "graph.db")
 
     # Graph-only is the ONLY mode since v2.2.0 — semantic code search
     # (chromadb / torch / sentence-transformers) was removed and is on
@@ -586,7 +591,7 @@ def cmd_full_rebuild(verbose: bool = False, quiet: bool = False):
     # the reported count is then the real graph total, not "0 new nodes".
     result = generate_graph_sqlite(
         str(_project_root()),
-        str(get_data_dir() / "graph" / "graph.db"),
+        str(_cache_dir() / "graph" / "graph.db"),
         full=True,
         collect_decisions=verbose and not quiet,
     )
@@ -686,12 +691,12 @@ def cmd_incremental(
     # Only the unresolvable-root ValueError is caught. A genuine failure still
     # propagates, so a real indexing break keeps reaching the crash log.
     try:
-        data_dir = get_data_dir()
+        graph_dir = _cache_dir() / "graph"
     except ValueError as exc:
         console.print(f"  Not initialized — {exc}")
         return
 
-    db = SQLiteGraph(data_dir / "graph" / "graph.db")
+    db = SQLiteGraph(graph_dir / "graph.db")
     explicit_files = file_paths or []
     changed_items = (
         _get_requested_files(explicit_files)
@@ -1179,11 +1184,10 @@ def cmd_status(check_stale: bool = False, show_global: bool = False):
     # tops). `codevira status` is documented as "works anywhere", so degrade
     # gracefully instead of crashing.
     try:
-        data_dir = get_data_dir()
+        graph_db_path = _cache_dir() / "graph" / "graph.db"
     except ValueError as e:
         print(f"  Not initialized — {e}")
         return
-    graph_db_path = data_dir / "graph" / "graph.db"
 
     # Fast path: project has no local index yet. Skip rich/sqlite/chromadb imports
     # entirely and print a plain-text one-liner.
@@ -1460,7 +1464,7 @@ def _print_global_status(console, Table, Panel):
 def cmd_generate_graph():
     from indexer.graph_generator import generate_graph_sqlite
 
-    db_path = str(get_data_dir() / "graph" / "graph.db")
+    db_path = str(_cache_dir() / "graph" / "graph.db")
     print(f"Generating context graph nodes from {_project_root()} into SQLite")
     result = generate_graph_sqlite(str(_project_root()), db_path)
 

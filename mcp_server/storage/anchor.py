@@ -42,14 +42,11 @@ def _graph_db(project_root: Path | None = None) -> Path | None:
     D00011U / D00012O.
     """
     try:
-        from mcp_server.paths import _resolve_data_dir, get_data_dir
+        from mcp_server.paths import get_graph_dir
 
-        data_dir = (
-            _resolve_data_dir(Path(project_root).resolve())
-            if project_root is not None
-            else get_data_dir()
+        p = get_graph_dir(Path(project_root).resolve() if project_root else None) / (
+            "graph.db"
         )
-        p = data_dir / "graph" / "graph.db"
         return p if p.is_file() else None
     except Exception:  # noqa: BLE001
         return None

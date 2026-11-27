@@ -88,8 +88,8 @@ def check_ghost_projects() -> "CheckResult":
             # Mirror `codevira prune`: these are removable empty leftovers,
             # surfaced so the count isn't a surprise, but NOT a warning.
             msg += (
-                f" ({stale} stale dir(s) — empty leftovers; "
-                f"`codevira prune` tidies them)"
+                f" ({stale} stale dir(s) — cache-only leftovers; removed "
+                f"automatically on the next start, or `codevira prune` now)"
             )
         return CheckResult("ghost_projects", _PASS, msg)
 

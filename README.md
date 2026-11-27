@@ -566,6 +566,15 @@ Restart the IDE afterwards.
 (`codevira doctor` will not catch this one: its checks cover the *current* binding and whether
 `global.db` opens, not what is registered inside it.)
 
+**Git worktrees.** A linked worktree (`git worktree add`, or one per agent under
+`.claude/worktrees/`) is not a project: it shares its main checkout's memory and only its code
+graph is its own, under that project's data dir. On the first start after upgrading, codevira
+removes the leftovers older versions made — `~/.codevira/projects/` dirs that hold only
+rebuildable `graph.db` / `fixes.db`, and registry rows of worktrees and vanished paths — and
+afterwards collects caches of deleted worktrees by itself. Anything holding a roadmap, decisions
+or other memory is kept; what was removed is listed in `~/.codevira/logs/prune-<time>.json`.
+`codevira projects --all` still shows everything.
+
 If an IDE then shows the wrong project, doesn't show codevira at all, or memory looks missing,
 it's almost always a stale IDE-config entry rather than lost data. Two fixes cover most cases:
 remove a stray or temporary entry with `codevira untrack <path>` (or sweep dead ones with

@@ -6,7 +6,9 @@ rc.5 (P0-2/3/4 + P2-2/3/4): now reads from the shared
 JSON output and the rendered table both expose ``status`` and ``last_synced_at``.
 
 Subcommands:
-  * ``codevira projects`` — list everything (tracked, ghost, orphan).
+  * ``codevira projects`` — list the real projects (tracked, ghost, orphan) and
+    how many per-worktree caches each holds. Stale and cache-only rows (what a
+    git worktree leaves behind) are hidden; ``--all`` shows them too.
   * ``codevira projects --json`` — machine-readable.
   * ``codevira projects --ghosts-only`` — pair with ``codevira prune --ghosts``.
 """
@@ -42,9 +44,11 @@ def cmd_projects(
         by name. Replaces the need to manually translate the long hash-based
         slug back to a project basename.
     show_all
-        If True, include ephemeral test/scratch paths (pytest tmp dirs,
-        ``/tmp`` scratch) in the human views. They are hidden by default
-        with a one-line note (v3.4.0).
+        If True, include everything the human views hide by default:
+        ephemeral test/scratch paths (pytest tmp dirs, ``/tmp`` scratch,
+        v3.4.0) and stale / cache-only rows (data dirs that hold nothing but
+        rebuildable cache, registry rows of git worktrees). Each hidden group
+        gets a one-line note.
     """
     from mcp_server._project_inventory import enumerate_projects, summarize
 
@@ -86,6 +90,14 @@ def cmd_projects(
     # Summary reflects the real (non-ephemeral) project set.
     summary = summarize(entries)
 
+    # Stale / cache-only rows are not projects (a git worktree leaves one per
+    # checkout). Hidden unless --all or the user asked for a specific view.
+    stale_hidden = 0
+    if not show_all and not ghosts_only:
+        shown = [e for e in entries if e.status != "stale"]
+        stale_hidden = len(entries) - len(shown)
+        entries = shown
+
     if ghosts_only:
         entries = [e for e in entries if e.status == "ghost"]
 
@@ -93,7 +105,7 @@ def cmd_projects(
         _print_paths(entries)
         return 0
 
-    _print_table(entries, summary, ghosts_only=ghosts_only)
+    _print_table(entries, summary, ghosts_only=ghosts_only, stale_hidden=stale_hidden)
     if ephemeral_hidden:
         plural = "s" if ephemeral_hidden != 1 else ""
         print(
@@ -292,7 +304,13 @@ def _delete_project_row(path: str) -> bool:
         return False
 
 
-def _print_table(entries: list, summary: dict, *, ghosts_only: bool = False) -> None:
+def _print_table(
+    entries: list,
+    summary: dict,
+    *,
+    ghosts_only: bool = False,
+    stale_hidden: int = 0,
+) -> None:
     from rich.console import Console
     from rich.table import Table
 
@@ -305,6 +323,11 @@ def _print_table(entries: list, summary: dict, *, ghosts_only: bool = False) -> 
                 "No projects tracked yet — run a codevira command from a "
                 "project to register it, or `codevira setup`."
             )
+            if stale_hidden:
+                console.print(
+                    f"  [dim]({stale_hidden} stale / cache-only row(s) hidden — "
+                    "`codevira projects --all` shows them)[/dim]"
+                )
         return
 
     # P2-2 (rc.5): cap project column width and use ellipsis instead of
@@ -318,6 +341,7 @@ def _print_table(entries: list, summary: dict, *, ghosts_only: bool = False) -> 
     table.add_column("graph", justify="center", no_wrap=True)
     table.add_column("index", justify="center", no_wrap=True)
     table.add_column("global.db", justify="center", no_wrap=True)
+    table.add_column("worktrees", justify="right", no_wrap=True)
     table.add_column("size", justify="right", no_wrap=True)
 
     status_marker = {
@@ -340,6 +364,7 @@ def _print_table(entries: list, summary: dict, *, ghosts_only: bool = False) -> 
             check(e.has_graph),
             check(e.has_codeindex),
             check(e.in_global_db),
+            str(e.worktree_caches) if e.worktree_caches else "·",
             _human_size(e.size_bytes),
         )
 
@@ -352,8 +377,17 @@ def _print_table(entries: list, summary: dict, *, ghosts_only: bool = False) -> 
         f"[red]{summary['orphan']} orphan[/red]",
     ]
     if summary["stale"]:
-        parts.append(f"[dim]{summary['stale']} stale[/dim]")
+        hidden = " (hidden)" if stale_hidden else ""
+        parts.append(f"[dim]{summary['stale']} stale{hidden}[/dim]")
     console.print("  " + " · ".join(parts))
+    if stale_hidden:
+        plural = "s" if stale_hidden != 1 else ""
+        console.print(
+            f"  [dim]{stale_hidden} stale / cache-only row{plural} hidden — "
+            "git worktrees and leftover caches, not projects. "
+            "`codevira projects --all` shows them; they are removed "
+            "automatically.[/dim]"
+        )
     if summary["ghost"] or summary["orphan"]:
         console.print(
             "  → [bold]codevira prune --ghosts[/bold] removes ghost dirs; "

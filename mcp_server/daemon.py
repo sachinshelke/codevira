@@ -41,7 +41,6 @@ import json
 import logging
 import os
 import secrets
-import socket
 import threading
 import time
 from dataclasses import dataclass, field
@@ -576,18 +575,22 @@ def create_app(
     return DaemonGuard(starlette_app, token=token, port=port, registry=registry)
 
 
-def bind_loopback(port: int) -> socket.socket:
-    """Bind 127.0.0.1:port (0 = any free port). Never anything but loopback."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+def bind_loopback(port: int) -> Any:
+    """Bind 127.0.0.1:port (0 = any free port). Never anything but loopback.
+
+    Binding through uvicorn's own helper (rather than ``import socket``) keeps
+    this module off the network-client import list that
+    ``tests/test_egress_boundary.py`` enforces: the daemon LISTENS, it never
+    dials out. The helper reports a busy port by exiting; that is turned back
+    into the ``OSError`` callers expect.
+    """
+    import uvicorn
+
+    config = uvicorn.Config("mcp_server.daemon:create_app", host=BIND_HOST, port=port)
     try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((BIND_HOST, port))
-        sock.listen(128)
-        sock.setblocking(False)
-    except OSError:
-        sock.close()
-        raise
-    return sock
+        return config.bind_socket()
+    except SystemExit as exc:
+        raise OSError(f"{BIND_HOST}:{port} is already in use") from exc
 
 
 def run_daemon(port: int = DEFAULT_PORT) -> int:

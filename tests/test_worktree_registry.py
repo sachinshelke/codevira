@@ -698,13 +698,12 @@ class TestFixHistoryRead:
         fix_history._conn_cache.clear()
 
 
-def test_cleanup_rechecks_a_dir_right_before_deleting_it(tmp_path, monkeypatch):
+def test_cleanup_rechecks_a_dir_right_before_deleting_it(home, monkeypatch):
     """A dir that was cache-only when planned but gained a real file before the
     delete (a still-running older server wrote to it) must be kept."""
-    monkeypatch.setenv("CODEVIRA_HOME", str(tmp_path / "home"))
     from mcp_server import worktree_registry as w
 
-    projects = tmp_path / "home" / "projects"
+    projects = home / "projects"
     victim = projects / "Users_x_gone_wt_12345678"
     (victim / "graph").mkdir(parents=True)
     (victim / "graph" / "graph.db").write_bytes(b"cache")
@@ -717,5 +716,8 @@ def test_cleanup_rechecks_a_dir_right_before_deleting_it(tmp_path, monkeypatch):
         return plan
 
     monkeypatch.setattr(w, "plan_registry_cleanup", plan_then_write)
-    w.run_registry_cleanup(force=True)
+    result = w.run_registry_cleanup(force=True)
+    assert result.get("ran"), result
+    assert [d["slug"] for d in result["plan"]["remove_dirs"]] == [victim.name]
     assert (victim / "decisions.jsonl").is_file()
+    assert result["removed"]["dirs"] == []

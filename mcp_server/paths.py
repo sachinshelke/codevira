@@ -27,8 +27,11 @@ import logging
 import os
 import re
 import subprocess
+import contextlib
+import functools
 from contextvars import ContextVar
 from pathlib import Path
+from typing import Any, Callable, Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +126,145 @@ def set_project_dir(path: str | Path) -> None:
     global _project_dir_override
     _project_dir_override = Path(path).resolve()
     invalidate_data_dir_cache()
+
+
+# ---------------------------------------------------------------------------
+# Daemon mode — ONE process, many projects, project identified PER REQUEST.
+#
+# stdio resolves the project once (override > env > cwd) and pins it. A shared
+# daemon cannot: two agents on two projects hit the same process at the same
+# time, so the only safe source of truth is the request itself. The daemon
+# puts the project in a ContextVar before the MCP SDK sees the request; every
+# task/thread the request spawns must carry it (see ``with_current_project``).
+#
+# In daemon mode ``_resolve_project_root`` NEVER falls back to cwd/env/override
+# — an unbound call raises ``ProjectNotBoundError`` instead of silently writing
+# to whatever directory the daemon was started in. That fallback is the exact
+# cross-project leak this design exists to prevent. stdio is untouched: the
+# flag is False and the ContextVar is never set.
+# ---------------------------------------------------------------------------
+
+_daemon_mode: bool = False
+
+#: The absolute project folder the current request is bound to (daemon only).
+_request_project: ContextVar[Path | None] = ContextVar(
+    "codevira_request_project", default=None
+)
+
+#: Why the request is unbound, when the client sent something unusable
+#: (relative path, empty header). Surfaces in the project_not_bound hint.
+_request_bind_problem: ContextVar[str | None] = ContextVar(
+    "codevira_request_bind_problem", default=None
+)
+
+
+class ProjectNotBoundError(ValueError):
+    """A daemon request arrived without a usable project.
+
+    Subclasses ``ValueError`` on purpose, like :class:`ProjectFolderMissingError`:
+    background work that already catches ``ValueError`` degrades quietly, while
+    the tool dispatcher turns it into a loud ``project_not_bound`` refusal.
+    """
+
+    def __init__(self, detail: str | None = None) -> None:
+        super().__init__(detail or project_not_bound_hint())
+
+
+def project_not_bound_hint(problem: str | None = None) -> str:
+    """WHAT / WHY / FIX for a request that named no (usable) project."""
+    extra = f" ({problem})" if problem else ""
+    return (
+        "This request did not say which project it belongs to"
+        f"{extra}, so codevira did not read or write anything. Fix: send the "
+        "header `X-Codevira-Project: <absolute path of the project folder>` "
+        "with every request (or add `?project=<absolute path>` to the MCP "
+        "URL)."
+    )
+
+
+def enable_daemon_mode() -> None:
+    """Switch this process to per-request project resolution (daemon only)."""
+    global _daemon_mode
+    _daemon_mode = True
+
+
+def is_daemon_mode() -> bool:
+    return _daemon_mode
+
+
+def current_request_project() -> Path | None:
+    """The project the current request is bound to, or ``None`` (always None in stdio)."""
+    return _request_project.get()
+
+
+def current_bind_problem() -> str | None:
+    return _request_bind_problem.get()
+
+
+@contextlib.contextmanager
+def bound_project(
+    root: Path | str | None, problem: str | None = None
+) -> Iterator[None]:
+    """Bind ``root`` as the request project for the duration of the block.
+
+    ``None`` leaves the request explicitly unbound (daemon: every tool then
+    refuses). Always restores the previous binding.
+    """
+    tok = _request_project.set(Path(root) if root is not None else None)
+    tok2 = _request_bind_problem.set(problem)
+    try:
+        yield
+    finally:
+        _request_bind_problem.reset(tok2)
+        _request_project.reset(tok)
+
+
+def with_current_project(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Wrap ``fn`` so it runs bound to the CURRENT request's project.
+
+    Use for every thread/Timer started while handling a request: a new
+    ``threading.Thread`` starts with an EMPTY context, so without this it would
+    resolve no project (daemon: refuse) or, worse, the wrong one. Captures the
+    binding when called, not when the thread runs. A no-op in stdio (the
+    ContextVar is never set), so stdio threads behave exactly as before.
+    """
+    root = _request_project.get()
+    if root is None:
+        return fn
+
+    @functools.wraps(fn)
+    def _run(*args: Any, **kwargs: Any) -> Any:
+        with bound_project(root):
+            return fn(*args, **kwargs)
+
+    return _run
+
+
+def resolve_request_project(raw: str | None) -> tuple[Path | None, str | None]:
+    """Turn a client-supplied project string into ``(root, problem)``.
+
+    Absolute path required. An existing folder goes through the normal project
+    discovery (walk up to the nearest marker). A path that does NOT exist is
+    bound as-is, never walked upward: walking would silently adopt a parent
+    directory that happens to hold a ``.git`` and write that project's memory
+    for a folder the user has deleted. Bound as-is, the vanished-folder gate
+    answers with its own ``project_folder_missing`` message.
+    """
+    if raw is None or not raw.strip():
+        return None, None
+    text = raw.strip()
+    if "\x00" in text:
+        return None, "the project path contains a NUL byte"
+    path = Path(text)
+    if not path.is_absolute():
+        return None, f"`{text}` is not an absolute path"
+    try:
+        resolved = path.resolve()
+        if resolved.is_dir():
+            return _discover_project_root(resolved), None
+        return resolved, None
+    except (OSError, RuntimeError) as exc:
+        return None, f"could not resolve `{text}`: {exc}"
 
 
 # ---------------------------------------------------------------------------
@@ -380,6 +522,13 @@ def _resolve_project_root() -> Path:
          pyproject.toml, package.json, etc.). Falls back to cwd
          if no marker found.
     """
+    if _daemon_mode:
+        bound = _request_project.get()
+        if bound is None:
+            raise ProjectNotBoundError(
+                project_not_bound_hint(_request_bind_problem.get())
+            )
+        return bound  # already discovered when the request was bound
     if _project_dir_override is not None:
         return _discover_project_root(_project_dir_override)
     env_override = os.environ.get(_PROJECT_DIR_ENV)
@@ -400,6 +549,13 @@ def get_project_root() -> Path:
     :func:`set_project_dir` / :func:`invalidate_data_dir_cache`.
     """
     resolved = _resolve_project_root()
+    if _daemon_mode:
+        # The request binding IS the pin, and it is exact. The D000118 pin
+        # exists to stop a drifting cwd from re-pointing a stdio server; here
+        # nothing drifts, and a stale pin would be actively wrong: code that
+        # re-binds inside one call (the memory fan-out flushing another
+        # project's records) would be answered with the first project.
+        return resolved
     pinned = _pinned_root.get()
     # Only honor a pin this task set itself. A pin with a foreign owner was
     # INHERITED from an ancestor context (asyncio copies the context into each

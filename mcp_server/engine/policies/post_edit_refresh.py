@@ -25,6 +25,7 @@ from typing import Any
 from mcp_server.engine.events import EventType, HookEvent
 from mcp_server.engine.policy import Policy, PolicyVerdict
 from mcp_server.engine.signals import SignalContext
+from mcp_server.paths import with_current_project
 
 logger = logging.getLogger(__name__)
 
@@ -76,8 +77,11 @@ class PostEditGraphRefresh(Policy):
 
         # Schedule background refresh. Daemon so it never blocks shutdown.
         try:
+            # with_current_project: a new thread starts with an EMPTY context,
+            # so without it the daemon (many projects, one process) would
+            # refresh the wrong project's graph or none. No-op in stdio.
             t = threading.Thread(
-                target=_background_refresh,
+                target=with_current_project(_background_refresh),
                 args=(file_path,),
                 daemon=True,
                 name=f"codevira-post-edit-refresh-{file_path[:30]}",

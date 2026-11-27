@@ -1664,6 +1664,11 @@ def _maybe_bind_from_tool_path(arguments: dict) -> None:
         return
     try:
         from mcp_server import paths
+
+        if paths.is_daemon_mode():
+            # set_project_dir() mutates a PROCESS-GLOBAL override; in the
+            # shared daemon the request header is the only project signal.
+            return
         from mcp_server.project_binding import resolve_project_from_file_path
 
         fp = arguments.get("file_path") or arguments.get("path")
@@ -1674,11 +1679,48 @@ def _maybe_bind_from_tool_path(arguments: dict) -> None:
         pass
 
 
+def project_not_bound_payload() -> dict:
+    """The structured refusal every daemon tool returns for an unbound request."""
+    from mcp_server import paths
+
+    return {
+        "error": "project_not_bound",
+        "recorded": False,
+        "hint": paths.project_not_bound_hint(paths.current_bind_problem()),
+    }
+
+
 @server.call_tool()
 async def call_tool(name: str, arguments: dict) -> list[TextContent]:
     # Bind to the correct project from the client's workspace roots before
     # any path resolution happens (fixes user-scope-server misbinding).
     await _bind_project_from_client_roots()
+
+    from mcp_server import paths
+
+    if paths.is_daemon_mode():
+        # Shared daemon: every tool handler is synchronous (file IO, sqlite,
+        # git). Run in a worker thread so one slow call cannot stall every
+        # other agent's request on the event loop. asyncio.to_thread copies
+        # the current context, which carries the request's project binding.
+        import asyncio
+
+        return await asyncio.to_thread(_dispatch_tool, name, arguments)
+    return _dispatch_tool(name, arguments)
+
+
+def _dispatch_tool(name: str, arguments: dict) -> list[TextContent]:
+    """Synchronous tool dispatch (the body of ``call_tool``)."""
+    from mcp_server import paths as _paths
+
+    if _paths.is_daemon_mode() and _paths.current_request_project() is None:
+        # Nothing may be read or written for a request with no project: the
+        # alternative is guessing, and a wrong guess is a cross-project write.
+        return [
+            TextContent(
+                type="text", text=json.dumps(project_not_bound_payload(), indent=2)
+            )
+        ]
     # Global clients (Claude Desktop) have no workspace signal — let the
     # tool call's file_path drive which project's memory we use.
     _maybe_bind_from_tool_path(arguments)
@@ -2111,6 +2153,50 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
     return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
 
+def run_startup_git_fix_scan() -> None:
+    """Populate the git fix-history for the CURRENT project (background-safe)."""
+    import logging
+
+    logger = logging.getLogger("codevira.server")
+
+    # 4.0: the outcome-analysis call that used to open this function was
+    # removed. It ran indexer.outcome_tracker, which queried graph.db
+    # tables that have held 0 rows since v3.0.0 moved the canonical store
+    # to JSONL — a guaranteed no-op costing ~102ms of git fanout at every
+    # server start. Repointing it at outcomes_writer.observe_all() was
+    # measured at 5.15s, i.e. 50x worse, so the whole call is dropped:
+    # outcome labels are produced by the write-time fan-out and by the
+    # explicit `codevira observe-git` CLI, neither of which needs a
+    # 5-second git sweep on every startup. D000006 exists because this
+    # fanout is slow; the right answer was to stop doing it, not to
+    # thread it. The git fix-history scan below is UNRELATED and stays —
+    # it feeds anti_regression.
+
+    # v3.0.0 audit (§4.1): wire AntiRegression git populator
+    import os as _os
+
+    if _os.environ.get("CODEVIRA_NO_GIT_SCAN") != "1":
+        try:
+            from indexer.fix_history import scan_git_log
+            from mcp_server.paths import get_project_root
+
+            project_root = get_project_root()
+            summary = scan_git_log(project_root)
+            if "error" in summary:
+                logger.warning("Git fix-history scan skipped: %s", summary["error"])
+            else:
+                logger.info(
+                    "Git fix-history scan complete (background): %d recorded, %d skipped",
+                    summary.get("fixes_recorded", 0),
+                    summary.get("skipped_already_recorded", 0),
+                )
+        except Exception as e:
+            logger.warning("Could not run startup git fix-history scan: %s", e)
+            from mcp_server._safe_crash import safe_log_crash
+
+            safe_log_crash(e, context="startup git fix-history scan")
+
+
 def main():
     import asyncio
     import logging
@@ -2275,44 +2361,6 @@ def main():
     # subprocess fanout in _analyze_single_session with no overall
     # timeout. Surfaced via "looks hanged on first tool call" during
     # Claude Desktop dogfood (2026-05-23).
-    def _run_startup_outcome_analysis() -> None:
-        # 4.0: the outcome-analysis call that used to open this function was
-        # removed. It ran indexer.outcome_tracker, which queried graph.db
-        # tables that have held 0 rows since v3.0.0 moved the canonical store
-        # to JSONL — a guaranteed no-op costing ~102ms of git fanout at every
-        # server start. Repointing it at outcomes_writer.observe_all() was
-        # measured at 5.15s, i.e. 50x worse, so the whole call is dropped:
-        # outcome labels are produced by the write-time fan-out and by the
-        # explicit `codevira observe-git` CLI, neither of which needs a
-        # 5-second git sweep on every startup. D000006 exists because this
-        # fanout is slow; the right answer was to stop doing it, not to
-        # thread it. The git fix-history scan below is UNRELATED and stays —
-        # it feeds anti_regression.
-
-        # v3.0.0 audit (§4.1): wire AntiRegression git populator
-        import os as _os
-
-        if _os.environ.get("CODEVIRA_NO_GIT_SCAN") != "1":
-            try:
-                from indexer.fix_history import scan_git_log
-                from mcp_server.paths import get_project_root
-
-                project_root = get_project_root()
-                summary = scan_git_log(project_root)
-                if "error" in summary:
-                    logger.warning("Git fix-history scan skipped: %s", summary["error"])
-                else:
-                    logger.info(
-                        "Git fix-history scan complete (background): %d recorded, %d skipped",
-                        summary.get("fixes_recorded", 0),
-                        summary.get("skipped_already_recorded", 0),
-                    )
-            except Exception as e:
-                logger.warning("Could not run startup git fix-history scan: %s", e)
-                from mcp_server._safe_crash import safe_log_crash
-
-                safe_log_crash(e, context="startup git fix-history scan")
-
     import threading
 
     # Opt-in gate (v3.7.0, D1-D4): outcome analysis + the git fix-history scan
@@ -2322,7 +2370,7 @@ def main():
     # (_opted_in is computed above at the watcher gate.)
     if _opted_in:
         threading.Thread(
-            target=_run_startup_outcome_analysis,
+            target=run_startup_git_fix_scan,
             name="codevira-startup-outcome-analysis",
             daemon=True,
         ).start()

@@ -869,6 +869,30 @@ def main() -> None:
         help="Project directory override (same as the global --project-dir flag)",
     )
 
+    # daemon: ONE shared localhost process for every agent and project.
+    # Subcommands hang off `daemon_action` so lifecycle commands (install,
+    # start, stop, status) can be added beside `run` without touching `run`.
+    daemon_parser = subparsers.add_parser(
+        "daemon",
+        help="Run the shared codevira daemon (one process for all agents/projects)",
+        description=(
+            "One long-running codevira process on 127.0.0.1 that serves any "
+            "number of agents across any number of projects. Each MCP request "
+            "names its project via the X-Codevira-Project header (or ?project=). "
+            "Authenticated with the bearer token in ~/.codevira/daemon/token."
+        ),
+    )
+    daemon_sub = daemon_parser.add_subparsers(dest="daemon_action")
+    daemon_run = daemon_sub.add_parser(
+        "run", help="Run the daemon in the foreground (Ctrl+C to stop)"
+    )
+    daemon_run.add_argument(
+        "--port",
+        type=int,
+        default=7117,
+        help="TCP port on 127.0.0.1 (default: 7117; 0 picks a free port)",
+    )
+
     # register (v1.6: one-time global IDE registration)
     # setup (v2.0 — replaces register + folds in hooks + nudge files)
     setup_parser = subparsers.add_parser(
@@ -1808,6 +1832,7 @@ def main() -> None:
         "init",
         "setup",
         "engine",
+        "daemon",  # no project of its own: it must never adopt its cwd
         "uninstall",  # don't bootstrap state on our way to wiping it
     }
     if args.command and args.command not in _NO_HEAL_COMMANDS:
@@ -2165,6 +2190,10 @@ def main() -> None:
             "<session_id>`.\n"
         )
         sys.exit(2)
+    elif args.command == "daemon":
+        from mcp_server.cli_daemon import cmd_daemon
+
+        sys.exit(cmd_daemon(args))
     elif args.command == "memory":
         from mcp_server.cli_memory import cmd_memory
 

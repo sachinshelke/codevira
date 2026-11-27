@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import atexit
 import logging
+import threading
 from typing import Any
 
 from mcp_server.engine.events import EventType, HookEvent
@@ -69,6 +70,10 @@ logger = logging.getLogger(__name__)
 # right unit (one MCP server process serves many tool calls).
 _BUFFER: list[dict[str, Any]] = []
 _FLUSH_THRESHOLD = 20
+# Guards append + drain. stdio dispatches from one thread, but the shared
+# daemon runs tool calls on worker threads, where an unlocked drain could lose
+# a record appended between reading the list and replacing it.
+_BUFFER_LOCK = threading.Lock()
 
 
 # Tools whose calls produce a meaningful "touched <file_path>" observation.
@@ -105,8 +110,17 @@ def dispatch(event: HookEvent) -> None:
     if record is None:
         return
 
-    _BUFFER.append(record)
-    if len(_BUFFER) >= _FLUSH_THRESHOLD:
+    # The buffer is process-wide but the project is not: tag each record with
+    # the project of the request that produced it, or a flush triggered by
+    # project B's call would write project A's observations into B's store.
+    # None in stdio (single project): flush then behaves exactly as before.
+    from mcp_server.paths import current_request_project
+
+    record["_project_root"] = current_request_project()
+    with _BUFFER_LOCK:
+        _BUFFER.append(record)
+        full = len(_BUFFER) >= _FLUSH_THRESHOLD
+    if full:
         flush()
 
 
@@ -120,27 +134,43 @@ def flush() -> None:
     malformed entry can't poison the rest of the batch.
     """
     global _BUFFER
-    if not _BUFFER:
-        return
+    with _BUFFER_LOCK:
+        if not _BUFFER:
+            return
+        # Take ownership of the buffer atomically so a re-entrant call
+        # (e.g., from a hook during another flush) doesn't double-write.
+        drained = _BUFFER
+        _BUFFER = []
 
+    # One pass per project, each BOUND to that project. In stdio every record
+    # carries None, so this is a single unbound pass identical to the old code.
+    by_root: dict[Any, list[dict[str, Any]]] = {}
+    for rec in drained:
+        by_root.setdefault(rec.get("_project_root"), []).append(rec)
+    for root, records in by_root.items():
+        if root is None:
+            _write_records(records)
+        else:
+            from mcp_server.paths import bound_project
+
+            with bound_project(root):
+                _write_records(records)
+
+
+def _write_records(drained: list[dict[str, Any]]) -> None:
+    """Write one project's buffered observations (the project is already bound)."""
     # Opt-in gate (v3.7.0, D1-D4): the fan-out fires automatically on every
     # Edit/Write/Bash for whatever project is open, so it's the main AUTOMATIC
     # write vector the MCP dispatch gate can't see. Don't scaffold
     # .codevira-cache/ (working.jsonl / activity.jsonl) for a project the user
-    # never `codevira init`-ed — drop the buffer and return.
+    # never `codevira init`-ed — drop the records and return.
     try:
         from mcp_server.opt_in import activation_allowed
 
         if not activation_allowed():
-            _BUFFER = []
             return
     except Exception:  # noqa: BLE001 — fail-open, never break the caller
         pass
-
-    # Take ownership of the buffer atomically so a re-entrant call
-    # (e.g., from a hook during another flush) doesn't double-write.
-    drained = _BUFFER
-    _BUFFER = []
 
     try:
         from mcp_server.storage import working_store

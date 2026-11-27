@@ -171,3 +171,52 @@ def get_json(
         logger.debug("egress: %s failed: %s", url, exc)
         _fail(f"{type(exc).__name__}: {exc}")
         return None
+
+
+def get_loopback_json(
+    port: int, path: str = "/health", *, timeout: float = 2.0
+) -> dict[str, Any] | None:
+    """GET ``http://127.0.0.1:<port><path>`` and parse JSON, or return None.
+
+    This is the ONE non-pypi call, and it never leaves the machine: the host is
+    pinned to ``127.0.0.1`` (not a parameter), so it cannot be pointed at a
+    remote address, and proxy environment variables are ignored so it cannot be
+    routed through one. That is why ``CODEVIRA_NO_NETWORK`` does not block it:
+    nothing is sent off the machine. Used by ``codevira daemon`` to ask "is the
+    daemon answering?". Never raises; None means "nothing usable answered".
+    """
+    if not isinstance(port, int) or not 0 < port < 65536:
+        return None
+    if not path.startswith("/"):
+        return None
+    try:
+        from urllib.request import ProxyHandler, build_opener
+
+        opener = build_opener(ProxyHandler({}))
+        with opener.open(f"http://127.0.0.1:{port}{path}", timeout=timeout) as resp:
+            raw = resp.read(MAX_RESPONSE_BYTES)
+        parsed = json.loads(raw.decode("utf-8"))
+        return parsed if isinstance(parsed, dict) else None
+    except Exception as exc:  # noqa: BLE001 — "not answering" is a normal state
+        logger.debug("egress: loopback %s failed: %s", port, exc)
+        return None
+
+
+def loopback_port_free(port: int) -> bool:
+    """True if 127.0.0.1:port can be bound right now (nothing is listening).
+
+    Bind-and-release, never connect: nothing is sent to whatever owns the port.
+    """
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    # Same option the daemon itself binds with: connections left in TIME_WAIT
+    # by a just-stopped daemon must not read as "port busy".
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()

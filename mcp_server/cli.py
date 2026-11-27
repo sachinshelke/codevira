@@ -892,6 +892,37 @@ def main() -> None:
         default=7117,
         help="TCP port on 127.0.0.1 (default: 7117; 0 picks a free port)",
     )
+    for _name, _help in (
+        ("start", "Start the daemon in the background (idempotent)"),
+        ("restart", "Restart the daemon (also picks up an upgraded codevira)"),
+        ("install", "macOS: install a launchd agent that keeps the daemon running"),
+    ):
+        _p = daemon_sub.add_parser(_name, help=_help)
+        _p.add_argument(
+            "--port",
+            type=int,
+            default=None,
+            help="TCP port (default: the running/previous port, else 7117)",
+        )
+        _p.add_argument(
+            "--timeout",
+            type=float,
+            default=10.0,
+            help="Seconds to wait for the daemon to answer (default: 10)",
+        )
+    _p = daemon_sub.add_parser("stop", help="Stop the daemon gracefully")
+    _p.add_argument("--timeout", type=float, default=10.0)
+    _p = daemon_sub.add_parser(
+        "status", help="Show whether the daemon runs (exit 0 running, 3 stopped)"
+    )
+    _p.add_argument("--json", action="store_true", help="Machine-readable output")
+    daemon_sub.add_parser("uninstall", help="macOS: remove the launchd agent")
+    daemon_sub.add_parser("token", help="Print the bearer token (for client setup)")
+    _p = daemon_sub.add_parser(
+        "rotate-token",
+        help="Make a new token; a running daemon uses it with no restart",
+    )
+    _p.add_argument("--timeout", type=float, default=10.0)
 
     # register (v1.6: one-time global IDE registration)
     # setup (v2.0 — replaces register + folds in hooks + nudge files)

@@ -158,6 +158,44 @@ _request_bind_problem: ContextVar[str | None] = ContextVar(
 )
 
 
+#: Optional per-request session id (daemon only), from ``X-Codevira-Session``.
+#: One daemon serves many agents, so the process-wide fallback id would blur
+#: their session logs together; a client that names its session keeps its own.
+_request_session: ContextVar[str | None] = ContextVar(
+    "codevira_request_session", default=None
+)
+
+_SESSION_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+
+
+def clean_session_id(raw: str | None) -> str | None:
+    """A client-supplied session id if it is safe to store, else ``None``.
+
+    Session ids end up in file names, JSONL rows and log lines, so anything
+    outside a conservative charset (or longer than 128 chars) is ignored and
+    the normal fallback applies, rather than trusted.
+    """
+    if raw is None:
+        return None
+    text = raw.strip()
+    return text if _SESSION_ID_RE.fullmatch(text) else None
+
+
+def current_request_session() -> str | None:
+    """The session id the current request declared, or ``None`` (always None in stdio)."""
+    return _request_session.get()
+
+
+@contextlib.contextmanager
+def bound_session(session_id: str | None) -> Iterator[None]:
+    """Carry ``session_id`` as the request's session for the block (``None`` = unset)."""
+    tok = _request_session.set(clean_session_id(session_id))
+    try:
+        yield
+    finally:
+        _request_session.reset(tok)
+
+
 class ProjectNotBoundError(ValueError):
     """A daemon request arrived without a usable project.
 
@@ -229,12 +267,17 @@ def with_current_project(fn: Callable[..., Any]) -> Callable[..., Any]:
     ContextVar is never set), so stdio threads behave exactly as before.
     """
     root = _request_project.get()
-    if root is None:
+    session = _request_session.get()
+    if root is None and session is None:
         return fn
 
     @functools.wraps(fn)
     def _run(*args: Any, **kwargs: Any) -> Any:
-        with bound_project(root):
+        with contextlib.ExitStack() as stack:
+            if root is not None:
+                stack.enter_context(bound_project(root))
+            if session is not None:
+                stack.enter_context(bound_session(session))
             return fn(*args, **kwargs)
 
     return _run

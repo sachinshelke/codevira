@@ -45,7 +45,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 from urllib.parse import parse_qs, urlsplit
 
 logger = logging.getLogger("codevira.daemon")
@@ -53,6 +53,7 @@ logger = logging.getLogger("codevira.daemon")
 DEFAULT_PORT = 7117
 BIND_HOST = "127.0.0.1"
 PROJECT_HEADER = "x-codevira-project"
+SESSION_HEADER = "x-codevira-session"
 IDLE_ENV = "CODEVIRA_DAEMON_WATCHER_IDLE_S"
 DEFAULT_WATCHER_IDLE_S = 900.0
 #: How often an un-watchable project (not opted in, watcher disabled) is
@@ -104,6 +105,40 @@ def get_or_create_token() -> str:
     token = secrets.token_urlsafe(32)
     atomic_write_text(path, token + "\n", mode=0o600)
     return token
+
+
+class TokenFileWatcher:
+    """Re-reads the token file only when it changed on disk.
+
+    Called on every authenticated request, so the common path is one ``stat``.
+    A missing or unreadable file yields ``None`` (the caller keeps the token
+    it already has): deleting the file must never lock a running daemon's own
+    clients out, nor let anyone in.
+    """
+
+    def __init__(self, current: str) -> None:
+        self._current = current
+        self._sig = self._signature()
+
+    @staticmethod
+    def _signature() -> tuple[int, int, int] | None:
+        try:
+            st = token_path().stat()
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+    def __call__(self) -> str | None:
+        sig = self._signature()
+        if sig is not None and sig != self._sig:
+            try:
+                text = token_path().read_text(encoding="utf-8").strip()
+            except OSError:
+                return self._current
+            if text:
+                self._current = text
+                self._sig = sig
+        return self._current
 
 
 def write_info(port: int, started_at: str) -> None:
@@ -414,10 +449,19 @@ class DaemonGuard:
     reach the tasks the MCP SDK spawns for the request."""
 
     def __init__(
-        self, app: Any, *, token: str, port: int, registry: ProjectRegistry
+        self,
+        app: Any,
+        *,
+        token: str,
+        port: int,
+        registry: ProjectRegistry,
+        token_source: Callable[[], str | None] | None = None,
     ) -> None:
         self.app = app
         self._token = token.encode()
+        # When given, polled per request (a cheap stat) so `rotate-token`
+        # takes effect without restarting the daemon.
+        self._token_source = token_source
         self._hosts = frozenset(
             {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
         )
@@ -453,6 +497,10 @@ class DaemonGuard:
 
         auth = _header(scope, b"authorization") or ""
         scheme, _, presented = auth.partition(" ")
+        if self._token_source is not None:
+            fresh = self._token_source()
+            if fresh:
+                self._token = fresh.encode()
         if scheme.lower() != "bearer" or not hmac.compare_digest(
             presented.strip().encode(), self._token
         ):
@@ -472,19 +520,27 @@ class DaemonGuard:
             await self.app(scope, receive, send)
             return
 
-        from mcp_server.paths import bound_project, resolve_request_project
+        from mcp_server.paths import (
+            bound_project,
+            bound_session,
+            resolve_request_project,
+        )
 
         root, problem = resolve_request_project(requested_project(scope))
-        if root is None:
-            with bound_project(None, problem):
-                await self.app(scope, receive, send)
-            return
-        try:
-            await self.registry.begin(root)
-            with bound_project(root):
-                await self.app(scope, receive, send)
-        finally:
-            self.registry.release(root)
+        # Optional: lets each agent keep its own session id on a shared
+        # daemon. Absent or unusable -> the existing fallback applies.
+        session = _header(scope, SESSION_HEADER.encode())
+        with bound_session(session):
+            if root is None:
+                with bound_project(None, problem):
+                    await self.app(scope, receive, send)
+                return
+            try:
+                await self.registry.begin(root)
+                with bound_project(root):
+                    await self.app(scope, receive, send)
+            finally:
+                self.registry.release(root)
 
 
 # ---------------------------------------------------------------------------
@@ -504,7 +560,11 @@ class _MCPEndpoint:
 
 
 def create_app(
-    *, port: int, token: str, registry: ProjectRegistry | None = None
+    *,
+    port: int,
+    token: str,
+    registry: ProjectRegistry | None = None,
+    token_source: Callable[[], str | None] | None = None,
 ) -> DaemonGuard:
     """Build the daemon ASGI app (Host/Origin/Bearer guard around Starlette)."""
     from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -537,6 +597,9 @@ def create_app(
                 "pid": os.getpid(),
                 "uptime_s": round(time.monotonic() - started, 1),
                 "bound_projects": registry.count(),
+                # Tells `rotate-token` this daemon re-reads the token file, so
+                # no restart is needed (older daemons lack the key).
+                "token_reload": token_source is not None,
             }
         )
 
@@ -572,7 +635,13 @@ def create_app(
         ],
         lifespan=lifespan,
     )
-    return DaemonGuard(starlette_app, token=token, port=port, registry=registry)
+    return DaemonGuard(
+        starlette_app,
+        token=token,
+        port=port,
+        registry=registry,
+        token_source=token_source,
+    )
 
 
 def bind_loopback(port: int) -> Any:
@@ -621,7 +690,7 @@ def run_daemon(port: int = DEFAULT_PORT) -> int:
         logger.warning("Could not install crash handler: %s", exc)
 
     token = get_or_create_token()
-    app = create_app(port=real_port, token=token)
+    app = create_app(port=real_port, token=token, token_source=TokenFileWatcher(token))
 
     started_at = datetime.now(timezone.utc).isoformat()
     write_info(real_port, started_at)

@@ -66,6 +66,15 @@ logger = logging.getLogger(__name__)
 _PROCESS_SESSION_ID: str | None = None
 
 
+def _request_session_id() -> str | None:
+    try:
+        from mcp_server.paths import current_request_session
+
+        return current_request_session()
+    except Exception:  # noqa: BLE001 — never raises, see default_session_id
+        return None
+
+
 def default_session_id(project_root: Path | None = None) -> str:
     """Resolve the current session id when the caller didn't supply one.
 
@@ -89,6 +98,13 @@ def default_session_id(project_root: Path | None = None) -> str:
 
     Never raises: any read failure falls through to (2).
     """
+    # A daemon request that named its session (X-Codevira-Session) wins over
+    # everything: the marker file below is per-project, so on a shared daemon
+    # it would hand every agent on that project the same id.
+    declared = _request_session_id()
+    if declared:
+        return declared
+
     try:
         marker = paths.codevira_cache_dir(project_root) / "active_sessions.jsonl"
         if marker.is_file():

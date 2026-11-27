@@ -611,6 +611,15 @@ def test_connector_end_to_end_against_a_real_daemon(tmp_path):
             for pr in (proj_a, proj_b)
         }
         assert hits["pa"], "decision did not land in the project the bridge named"
+        # Each connector process (one client window) logs under its own id.
+        body = json.loads(by_id[3]["result"]["content"][0]["text"])
+        assert body["session_id"].startswith("connect-"), body
+        rc2, replies2, err2, _ = _connect(proj_a, d.home, msgs)
+        body2 = json.loads(
+            {r.get("id"): r for r in replies2}[3]["result"]["content"][0]["text"]
+        )
+        assert body2["session_id"].startswith("connect-")
+        assert body2["session_id"] != body["session_id"]
         assert hits["pb"] == [], "decision leaked into another project"
     finally:
         _stop_daemon(d)

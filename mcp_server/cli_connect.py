@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import uuid
 from typing import IO, Any
 
 REQUEST_TIMEOUT_S = 300.0
@@ -53,6 +54,9 @@ class Forwarder:
         self.token = token
         self.project = project
         self.out = out
+        # One id per connector process = per client window. Without it every
+        # agent on the shared daemon would log under the daemon's one id.
+        self.session_id = "connect-" + uuid.uuid4().hex[:12]
         self._lock = threading.Lock()
 
     def emit(self, msg: dict) -> None:
@@ -69,6 +73,7 @@ class Forwarder:
         headers = {
             "Authorization": f"Bearer {self.token}",
             "X-Codevira-Project": self.project,
+            "X-Codevira-Session": self.session_id,
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
         }

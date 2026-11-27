@@ -40,6 +40,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -644,6 +645,70 @@ def create_app(
     )
 
 
+# ---------------------------------------------------------------------------
+# Upgrade: an HTTP client never asks the daemon for its version, so after
+# `pipx upgrade codevira` the old code would keep serving until a reboot.
+# The daemon watches its own package file and re-executes itself when it
+# changes, after the server has shut down gracefully (in-flight requests
+# finish, watchers stop).
+# ---------------------------------------------------------------------------
+
+UPGRADE_CHECK_ENV = "CODEVIRA_DAEMON_UPGRADE_CHECK_S"
+DEFAULT_UPGRADE_CHECK_S = 60.0
+#: Test hook: read the version from this file instead of the real package.
+VERSION_FILE_ENV = "CODEVIRA_DAEMON_VERSION_FILE"
+_VERSION_RE = re.compile(r"""^__version__\s*=\s*["']([^"']+)["']""", re.M)
+
+
+def installed_version_on_disk() -> str | None:
+    """The version the package files on disk declare now, or None if unreadable."""
+    override = os.environ.get(VERSION_FILE_ENV)
+    if override:
+        path = Path(override)
+    else:
+        import mcp_server
+
+        path = Path(mcp_server.__file__).with_name("__init__.py")
+    try:
+        m = _VERSION_RE.search(path.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    return m.group(1) if m else None
+
+
+def _upgrade_check_interval() -> float:
+    try:
+        return max(
+            float(os.environ.get(UPGRADE_CHECK_ENV, DEFAULT_UPGRADE_CHECK_S)), 0.05
+        )
+    except ValueError:
+        return DEFAULT_UPGRADE_CHECK_S
+
+
+def watch_for_upgrade(
+    on_upgrade: Callable[[str, str], None],
+    stop: threading.Event,
+    *,
+    read: Callable[[], str | None] = installed_version_on_disk,
+    interval: float | None = None,
+) -> None:
+    """Call ``on_upgrade(old, new)`` once when the on-disk version changes.
+
+    The baseline is what the disk says at start, not ``__version__``: after the
+    re-exec the new process starts from the new file, so it cannot loop.
+    """
+    baseline = read()
+    wait = _upgrade_check_interval() if interval is None else interval
+    while not stop.wait(wait):
+        now = read()
+        if baseline is None:
+            baseline = now
+            continue
+        if now is not None and now != baseline:
+            on_upgrade(baseline, now)
+            return
+
+
 def bind_loopback(port: int) -> Any:
     """Bind 127.0.0.1:port (0 = any free port). Never anything but loopback.
 
@@ -714,10 +779,47 @@ def run_daemon(port: int = DEFAULT_PORT) -> int:
         proxy_headers=False,  # we trust only the real peer; no X-Forwarded-*
         server_header=False,
     )
+    server = uvicorn.Server(config)
+    upgraded: list[str] = []
+    stop_watch = threading.Event()
+
+    def _on_upgrade(old: str, new: str) -> None:
+        logger.warning("codevira %s -> %s installed; restarting the daemon", old, new)
+        print(f"codevira {old} -> {new} installed; restarting", flush=True)
+        upgraded.append(new)
+        server.should_exit = True
+
+    threading.Thread(
+        target=watch_for_upgrade,
+        args=(_on_upgrade, stop_watch),
+        daemon=True,
+        name="codevira-daemon-upgrade-watch",
+    ).start()
     try:
-        uvicorn.Server(config).run(sockets=[sock])
+        server.run(sockets=[sock])
     finally:
+        stop_watch.set()
         remove_info()
         with contextlib.suppress(OSError):
             sock.close()
+    if upgraded:
+        with contextlib.suppress(Exception):
+            from mcp_server._mcp_registry import unregister
+
+            unregister()
+        argv = [
+            sys.executable,
+            "-m",
+            "mcp_server",
+            "daemon",
+            "run",
+            "--port",
+            str(real_port),
+        ]
+        try:
+            os.execv(sys.executable, argv)  # same pid; launchd keeps tracking it
+        except OSError as exc:
+            # Exit non-zero so launchd (KeepAlive: SuccessfulExit=false) restarts it.
+            print(f"Error: could not restart after upgrade: {exc}", file=sys.stderr)
+            return 75
     return 0

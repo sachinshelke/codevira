@@ -633,3 +633,97 @@ class TestSessionHeader:
         t.join()
         assert seen == ["sess-xyz"]
         assert paths_mod.current_request_session() is None  # binding is restored
+
+
+# ── upgrade: the daemon restarts itself when its installed code changes ─────
+
+
+class TestRestartAfterUpgrade:
+    def test_watch_fires_once_on_a_version_change(self):
+        import threading
+
+        from mcp_server.daemon import watch_for_upgrade
+
+        seq = iter(["4.3.0", "4.3.0", None, "4.3.0", "4.4.0", "4.5.0"])
+        seen = []
+        watch_for_upgrade(
+            lambda old, new: seen.append((old, new)),
+            threading.Event(),
+            read=lambda: next(seq),
+            interval=0.001,
+        )
+        assert seen == [("4.3.0", "4.4.0")]
+
+    def test_watch_stays_quiet_while_the_version_holds(self):
+        import threading
+
+        from mcp_server.daemon import watch_for_upgrade
+
+        stop = threading.Event()
+        calls = []
+
+        def read():
+            calls.append(1)
+            if len(calls) > 20:
+                stop.set()
+            return "4.3.0"
+
+        seen = []
+        watch_for_upgrade(lambda o, n: seen.append(n), stop, read=read, interval=0.001)
+        assert seen == [] and len(calls) > 20
+
+    def test_reads_the_real_package_version(self):
+        from mcp_server import __version__
+        from mcp_server.daemon import installed_version_on_disk
+
+        assert installed_version_on_disk() == __version__
+
+    def test_running_daemon_reexecs_itself_after_an_upgrade(self, tmp_path):
+        """Same pid (launchd keeps tracking it), fresh process, same port, and
+        the old token still works: no client has to be reconfigured."""
+        import httpx
+        from test_daemon import _start_daemon, _stop_daemon
+
+        vfile = tmp_path / "version.py"
+        vfile.write_text('__version__ = "1.0.0"\n')
+        (tmp_path / "d").mkdir()
+        d = _start_daemon(
+            tmp_path / "d",
+            env_extra={
+                "CODEVIRA_DAEMON_VERSION_FILE": str(vfile),
+                "CODEVIRA_DAEMON_UPGRADE_CHECK_S": "0.2",
+            },
+        )
+        try:
+            port = d.info["port"]
+            url = f"http://127.0.0.1:{port}/health"
+            first = httpx.get(url, timeout=5).json()
+            time.sleep(1.0)
+            vfile.write_text('__version__ = "1.0.1"\n')
+            deadline = time.time() + 30
+            after = None
+            while time.time() < deadline:
+                try:
+                    h = httpx.get(url, timeout=2).json()
+                    if h["uptime_s"] < first["uptime_s"] + 0.5:
+                        after = h
+                        break
+                except (httpx.HTTPError, ValueError, KeyError):
+                    pass
+                time.sleep(0.1)
+            assert after is not None, "daemon did not restart after the upgrade"
+            assert after["pid"] == first["pid"] == d.proc.pid
+            assert d.proc.poll() is None
+            r = httpx.post(
+                f"http://127.0.0.1:{port}/mcp",
+                headers={
+                    "Authorization": f"Bearer {d.token}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/event-stream",
+                },
+                content='{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
+                timeout=10,
+            )
+            assert r.status_code == 200
+        finally:
+            _stop_daemon(d)

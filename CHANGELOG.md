@@ -118,7 +118,9 @@ reloads: a 4.2.0 server still running keeps the old behaviour.
   watcher only while it is in use (stops after 15 idle minutes), and a slow
   call no longer stalls the others. `X-Codevira-Session` keeps each agent's
   session log separate. `start` replaces a daemon left running from an older
-  version.
+  version, and a running daemon restarts itself when `pipx upgrade` installs
+  new code. Its log (`~/.codevira/logs/daemon.log`) is capped at 10 MB with
+  two older copies kept.
 - **`codevira setup --daemon` / `--no-daemon`** switch Claude Code, Cursor,
   Antigravity and Claude Desktop between their own codevira process and the
   shared one. Every file is backed up first and checked after writing; the

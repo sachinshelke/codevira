@@ -727,3 +727,77 @@ class TestRestartAfterUpgrade:
             assert r.status_code == 200
         finally:
             _stop_daemon(d)
+
+
+# ── the daemon log stays bounded ───────────────────────────────────────────
+
+
+class TestLogRotation:
+    def test_small_log_is_left_alone(self, tmp_path):
+        from mcp_server.daemon import rotate_log
+
+        log = tmp_path / "daemon.log"
+        log.write_bytes(b"x" * 100)
+        assert rotate_log(log, 1000) is False
+        assert log.read_bytes() == b"x" * 100
+        assert not (tmp_path / "daemon.log.1").exists()
+
+    def test_big_log_rotates_and_an_append_writer_keeps_working(self, tmp_path):
+        """The writer (launchd / `daemon start`) holds the file open in append
+        mode; after rotation its next line must land at the start of the now
+        empty file, not after a hole of NUL bytes."""
+        from mcp_server.daemon import rotate_log
+
+        log = tmp_path / "daemon.log"
+        with open(log, "ab", buffering=0) as w:
+            w.write(b"old line\n" * 200)
+            assert rotate_log(log, 1000) is True
+            w.write(b"new line\n")
+        assert log.read_bytes() == b"new line\n"
+        assert (tmp_path / "daemon.log.1").read_bytes() == b"old line\n" * 200
+
+    def test_only_keep_generations_survive(self, tmp_path):
+        from mcp_server.daemon import rotate_log
+
+        log = tmp_path / "daemon.log"
+        for gen in (b"a", b"b", b"c", b"d"):
+            log.write_bytes(gen * 2000)
+            assert rotate_log(log, 1000, keep=2)
+        assert (tmp_path / "daemon.log.1").read_bytes() == b"d" * 2000
+        assert (tmp_path / "daemon.log.2").read_bytes() == b"c" * 2000
+        assert not (tmp_path / "daemon.log.3").exists()
+
+    def test_missing_log_is_not_an_error(self, tmp_path):
+        from mcp_server.daemon import rotate_log
+
+        assert rotate_log(tmp_path / "nope.log", 10) is False
+
+    def test_running_daemon_bounds_its_log(self, tmp_path):
+        import httpx
+        from test_daemon import _start_daemon, _stop_daemon
+
+        (tmp_path / "d").mkdir()
+        d = _start_daemon(
+            tmp_path / "d",
+            env_extra={
+                "CODEVIRA_DAEMON_LOG_MAX_BYTES": "2048",
+                "CODEVIRA_DAEMON_UPGRADE_CHECK_S": "0.2",
+            },
+        )
+        try:
+            log = d.home / "logs" / "daemon.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_bytes(b"z" * 50_000)
+            deadline = time.time() + 20
+            while time.time() < deadline and log.stat().st_size > 2048:
+                time.sleep(0.1)
+            assert log.stat().st_size <= 2048
+            assert (log.parent / "daemon.log.1").stat().st_size == 50_000
+            assert (
+                httpx.get(
+                    f"http://127.0.0.1:{d.info['port']}/health", timeout=5
+                ).json()["status"]
+                == "ok"
+            )
+        finally:
+            _stop_daemon(d)

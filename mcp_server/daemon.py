@@ -709,6 +709,54 @@ def watch_for_upgrade(
             return
 
 
+# ---------------------------------------------------------------------------
+# Log size: stdout/stderr go to ~/.codevira/logs/daemon.log, opened in append
+# mode by `daemon start` and by launchd, so the daemon cannot reopen it.
+# Copy-then-truncate keeps it bounded without the writers noticing: an
+# append-mode descriptor simply continues at the new end of the file.
+# ---------------------------------------------------------------------------
+
+LOG_MAX_ENV = "CODEVIRA_DAEMON_LOG_MAX_BYTES"
+DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024
+LOG_KEEP = 2
+
+
+def rotate_log(path: Path, max_bytes: int, keep: int = LOG_KEEP) -> bool:
+    """If ``path`` is over ``max_bytes``: shift ``.1``..``.keep``, copy it to
+    ``.1``, truncate it in place. Returns True when it rotated. Never raises."""
+    import shutil
+
+    try:
+        if path.stat().st_size <= max_bytes:
+            return False
+        for i in range(keep - 1, 0, -1):
+            src = path.with_name(f"{path.name}.{i}")
+            if src.exists():
+                os.replace(src, path.with_name(f"{path.name}.{i + 1}"))
+        shutil.copyfile(path, path.with_name(f"{path.name}.1"))
+        os.truncate(path, 0)
+        return True
+    except OSError as exc:
+        logger.warning("daemon log rotation skipped: %s", exc)
+        return False
+
+
+def _log_max_bytes() -> int:
+    try:
+        return max(int(os.environ.get(LOG_MAX_ENV, DEFAULT_LOG_MAX_BYTES)), 1024)
+    except ValueError:
+        return DEFAULT_LOG_MAX_BYTES
+
+
+def keep_log_bounded(stop: threading.Event, *, interval: float | None = None) -> None:
+    """Rotate the daemon log whenever it grows past the limit, until ``stop``."""
+    from mcp_server.daemon_service import log_path
+
+    wait = _upgrade_check_interval() if interval is None else interval
+    while not stop.wait(wait):
+        rotate_log(log_path(), _log_max_bytes())
+
+
 def bind_loopback(port: int) -> Any:
     """Bind 127.0.0.1:port (0 = any free port). Never anything but loopback.
 
@@ -794,6 +842,12 @@ def run_daemon(port: int = DEFAULT_PORT) -> int:
         args=(_on_upgrade, stop_watch),
         daemon=True,
         name="codevira-daemon-upgrade-watch",
+    ).start()
+    threading.Thread(
+        target=keep_log_bounded,
+        args=(stop_watch,),
+        daemon=True,
+        name="codevira-daemon-log-rotate",
     ).start()
     try:
         server.run(sockets=[sock])

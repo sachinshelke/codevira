@@ -219,6 +219,23 @@ def _reset_crash_logger() -> None:
         crash_logger._recent_crashes.clear()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _real_editor_configs_untouched():
+    """Fail the run if any test wrote codevira entries into the REAL editor
+    configs (``~/.claude.json``, ``~/.cursor``, ``~/.gemini``, Claude Desktop).
+    See ``tests/_real_home_guard.py`` for what is compared and why."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _real_home_guard import fingerprint
+
+    before = fingerprint()
+    yield
+    after = fingerprint()
+    assert after == before, (
+        "a test modified codevira entries in the REAL editor configs / "
+        "~/.codevira client-config state. Every test must run with a temp HOME."
+    )
+
+
 @pytest.fixture(autouse=True)
 def _reset_server_transport_globals():
     """Reset ``mcp_server.server``'s process-global transport / binding latches.

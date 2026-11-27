@@ -136,6 +136,14 @@ reloads: a 4.2.0 server still running keeps the old behaviour.
 
 ### Added
 
+- **A server whose codevira was upgraded under it stops instead of mixing versions.**
+  `pipx upgrade` rewrites the package while AI tools keep their servers running;
+  the old process then lazily imported new modules (a 4.2.0 watcher crashed on
+  a 4.3.0 call). Every tool call now checks, with one `stat`, that the package
+  on disk is still the one the process loaded; if not it returns
+  `codevira_upgraded` and reads or writes nothing, and background reindexing
+  stops. The shared daemon restarts itself on the same check, so a reinstall of
+  the same version counts too.
 - **`codevira daemon`: one local process serves every agent and project.**
   `run`, `start`, `stop`, `restart`, `status [--json]`, `install`/`uninstall`
   (macOS launchd agent `com.codevira.daemon`, restarts on crash), `token` and

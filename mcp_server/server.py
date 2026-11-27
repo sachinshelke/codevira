@@ -96,6 +96,7 @@ from mcp_server.tools.learning import (
 )
 
 from mcp_server import __version__ as _codevira_version
+from mcp_server import _code_identity  # baseline = the code this process loaded
 
 # Pass version so MCP's serverInfo handshake response reports the codevira
 # version (e.g. "1.8.0"). Without this, clients see serverInfo.version ==
@@ -1731,6 +1732,17 @@ def _dispatch_tool(name: str, arguments: dict) -> list[TextContent]:
     # gate, whose cached positives and centralized marker outlive the folder.
     # Deliberately NOT fail-open: an unreadable answer must not become a write
     # that recreates the old path and splits memory.
+    # Upgrade gate: the package was reinstalled under this running process.
+    # Checked BEFORE the lazy imports below: those would load new modules into
+    # old code (a mixed-version write could damage memory). One stat call.
+    if _code_identity.replaced():
+        return [
+            TextContent(
+                type="text",
+                text=json.dumps(_code_identity.upgraded_payload(name), indent=2),
+            )
+        ]
+
     from mcp_server.opt_in import project_folder_gate
 
     _gone = project_folder_gate(name)

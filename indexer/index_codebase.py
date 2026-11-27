@@ -11,6 +11,7 @@ import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+from mcp_server import _code_identity
 from mcp_server.paths import cache_dir_for_data_dir, get_data_dir, get_project_root
 from indexer.exclusions import is_excluded_path, walk_project
 from indexer.sqlite_graph import SQLiteGraph
@@ -893,6 +894,16 @@ class ReindexCoalescer:
         Returns seconds until it is worth trying again when the circuit breaker
         refused, so the change that asked is not lost; otherwise None.
         """
+        if _code_identity.replaced():
+            # Codevira was reinstalled under this process: indexing now would
+            # run new modules against old ones already in memory.
+            if not getattr(self, "_told_upgraded", False):
+                self._told_upgraded = True
+                _watcher_logger.warning(
+                    "codevira was upgraded while this server ran; background "
+                    "reindex stopped until your AI tool restarts it"
+                )
+            return None
         try:
             if _watcher_circuit_should_run():
                 _watcher_logger.debug(

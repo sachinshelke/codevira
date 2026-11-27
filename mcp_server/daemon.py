@@ -696,7 +696,7 @@ def watch_for_upgrade(
     on_upgrade: Callable[[str, str], None],
     stop: threading.Event,
     *,
-    read: Callable[[], str | None] = installed_version_on_disk,
+    read: Callable[[], str | None] | None = None,
     interval: float | None = None,
 ) -> None:
     """Call ``on_upgrade(old, new)`` once when the on-disk version changes.
@@ -704,6 +704,10 @@ def watch_for_upgrade(
     The baseline is what the disk says at start, not ``__version__``: after the
     re-exec the new process starts from the new file, so it cannot loop.
     """
+    if read is None:
+        # Version + file identity: a reinstall of the same version is an
+        # upgrade too (the tool-call gate in server.py refuses on it).
+        from mcp_server._code_identity import signature as read
     baseline = read()
     wait = _upgrade_check_interval() if interval is None else interval
     while not stop.wait(wait):
@@ -839,6 +843,9 @@ def run_daemon(port: int = DEFAULT_PORT) -> int:
     stop_watch = threading.Event()
 
     def _on_upgrade(old: str, new: str) -> None:
+        from mcp_server._code_identity import version_of
+
+        old, new = version_of(old), version_of(new)
         logger.warning("codevira %s -> %s installed; restarting the daemon", old, new)
         print(f"codevira {old} -> {new} installed; restarting", flush=True)
         upgraded.append(new)

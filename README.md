@@ -31,7 +31,7 @@ you've made and *why*. What one tool learns, all of them know — and a decision
 them can silently undo:** codevira refuses the edit in Claude Code and the commit in any editor.
 
 ```bash
-pipx install codevira              # ~66 MB pipx venv, no ML deps, no vectors
+pipx install codevira              # ~80 MB venv, no ML deps, no vectors
 cd ~/Projects/my-project
 codevira init                      # opt this project in
 codevira setup                     # wire it into the AI tools on this machine
@@ -109,7 +109,7 @@ record_decision(
   tags=["auth", "security"],
   do_not_revert=true,
 )
-→ D000412 recorded and locked.
+→ {"recorded": true, "decision_id": "D000412", "do_not_revert": true, ...}
 ```
 
 It lands in `<repo>/.codevira/decisions.jsonl` — plain text, human-readable, and diffable (and
@@ -120,7 +120,7 @@ contract from it — that file is always committed.
 
 The `Edit` goes through Claude Code's `PreToolUse` hook first. Because the diff touches the
 locked decision's subject, the hook **denies the tool call** and hands the agent the original
-reasoning:
+reasoning (abridged here; the real message is longer):
 
 ```text
 ✗ Edit blocked — decision_lock (do_not_revert)
@@ -136,8 +136,8 @@ paranoia.
 **3. You switch to Cursor the next morning — and it already knows.**
 
 You never re-explained anything. Cursor reads the same repo `AGENTS.md` and, over MCP, can call
-`search_decisions("auth")` — D000412 comes back with its full context. A decision recorded in
-one tool is visible to every tool.
+`search_decisions("bcrypt")` — D000412 comes back as a compact row, and `expand(ids=["D000412"])`
+returns its full reasoning. A decision recorded in one tool is visible to every tool.
 
 > **Where the block is physical.** Edit-time in Claude Code; commit-time in *every* editor via
 > `codevira engine install-git-hook` — because they all commit with git. Overrides, kill-switches
@@ -165,8 +165,8 @@ one tool is visible to every tool.
 | **One memory, every AI tool** | A decision logged in Claude Code is visible to Cursor, Antigravity, Codex, Copilot — all read the same `.codevira/decisions.jsonl` and generated `AGENTS.md`. No per-tool re-onboarding, no cloud sync. |
 | **Enforcement, not notes** | `do_not_revert` refuses the edit in Claude Code and refuses the commit in any editor. An Anti-Regression guard also blocks re-introducing a previously-fixed bug. Every guard ships a warn/off kill-switch. |
 | **One-command setup** | `codevira setup` detects installed AI tools via strong signals (binary on PATH + valid config file) and configures only what's actually there. `--force` overrides a missed detect. |
-| **Local-first, no ML** | Decision search is pure keyword/BM25 over SQLite FTS5 — no vectors, no ChromaDB, no sentence-transformers, no torch, nothing phones home. ~1–2 MB of memory per project. |
-| **Frugal by design** | Tools return summaries by default; `get_session_context()` is one ~500-token call; the server cold-starts in well under a second with no ML model to load. |
+| **Local-first, no ML** | Decision search is pure keyword/BM25 over SQLite FTS5 — no vectors, no ChromaDB, no sentence-transformers, no torch, nothing phones home. The memory is plain text: this repo's own 347-decision log is 444 KB. |
+| **Frugal by design** | Tools return summaries by default; `get_session_context()` is one call that targets ~500 tokens; the server starts in under a second with no ML model to load. |
 | **Concurrent-safe** | Every write is a crash-safe atomic write behind a Posix `fcntl.flock`, so two IDEs on one project don't race. [Details](#concurrency--safety) (expand) |
 
 <sub><strong>Latest: 4.3.0.</strong> Upgrade: codevira had been quietly losing memory. <code>write_session_log</code> threw away the decisions and next steps it was given, and renaming a project folder could split its memory or replace its roadmap. 4.3.0 fixes both and the file watcher that kept the CPU busy. Restart your IDE after upgrading. <a href="https://github.com/sachinshelke/codevira/blob/main/CHANGELOG.md">Full release notes &rarr;</a></sub>
@@ -176,7 +176,7 @@ one tool is visible to every tool.
 ## Quick Start
 
 ```bash
-# 1. Install (production install: ~66 MB pipx venv, no ML deps)
+# 1. Install (~80 MB venv, no ML deps)
 pipx install codevira
 
 # 2. Opt this project in (writes .codevira/, AGENTS.md, .gitignore)
@@ -194,8 +194,8 @@ Step 4 is what makes enforcement universal. `codevira init` installs only a `pos
 reindex hook; the **enforcing** `pre-commit` hook is this separate, explicit opt-in.
 
 Open any IDE — codevira's MCP server is ready. **Then, in your AI tool, ask:**
-*"Use `get_session_context` to brief me on this project."* You get a ~500-token structured
-project state in one tool call instead of the AI re-reading docs.
+*"Use `get_session_context` to brief me on this project."* You get a structured
+project state (targeting ~500 tokens) in one tool call instead of the AI re-reading docs.
 
 **Verify the install:**
 
@@ -237,12 +237,13 @@ from them for every IDE to read, and Claude Code lifecycle hooks — plus the op
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/sachinshelke/codevira/main/website/assets/file-layout.png"
-       alt="Codevira file layout and hook flow: three stacked layers. In the project repo, .codevira/ holds decisions.jsonl, digest.jsonl, outcomes.jsonl, manifest.yaml, enforcement.yaml, config.yaml, sessions.jsonl, roadmap.yaml and skills.jsonl; AGENTS.md is generated from it; .codevira-cache/ holds fts5.sqlite, hash-cache.db and working.jsonl and is gitignored; the code graph is a per-project SQLite db under ~/.codevira/, not in your repo. Below it, one pipx-installed codevira binary (CLI plus MCP server, ~66 MB venv, no chromadb, sentence-transformers or torch, no model, cold-start well under 1 s, warm tool calls ~2 ms), reached over MCP and hooks. Below that, your IDE and its four hook points: UserPromptSubmit into a relevance-gated inject, Edit or Write into PreToolUse which blocks if a do_not_revert decision is violated, PostToolUse into the Post-Edit Graph Refresh and working-memory fanout, and Stop into the Token Budget and Session-Log Enforcer."
+       alt="Codevira file layout and hook flow: three stacked layers. In the project repo, .codevira/ holds decisions.jsonl, digest.jsonl, outcomes.jsonl, manifest.yaml, enforcement.yaml, config.yaml, sessions.jsonl, roadmap.yaml and skills.jsonl; AGENTS.md is generated from it; .codevira-cache/ holds fts5.sqlite, hash-cache.db and working.jsonl and is gitignored; the code graph is a per-project SQLite db under ~/.codevira/, not in your repo. Below it, one pipx-installed codevira binary (CLI plus MCP server, no chromadb, sentence-transformers or torch, no model), reached over MCP and hooks. Below that, your IDE and its four hook points: UserPromptSubmit into a relevance-gated inject, Edit or Write into PreToolUse which blocks if a do_not_revert decision is violated, PostToolUse into the Post-Edit Graph Refresh and working-memory fanout, and Stop into the Token Budget and Session-Log Enforcer."
        width="100%">
 </p>
 
-`codevira init` scaffolds everything above except `roadmap.yaml` and `skills.jsonl`, which are
-written on first use. Deeper detail: [`docs/architecture.md`](https://github.com/sachinshelke/codevira/blob/main/docs/architecture.md).
+`codevira init` creates `config.yaml`, `enforcement.yaml`, `decisions.jsonl`, `outcomes.jsonl`,
+`sessions.jsonl` and `roadmap.yaml`; `digest.jsonl`, `manifest.yaml` and `skills.jsonl` appear on
+first use. Deeper detail: [`docs/architecture.md`](https://github.com/sachinshelke/codevira/blob/main/docs/architecture.md).
 
 </details>
 
@@ -255,11 +256,11 @@ below is checked by the build, not asserted in this file.
 
 | | |
 |---|---|
-| **Test suite** | **3,499 tests** across 165 test files. More test code than product code (60,960 vs 46,782 lines). |
+| **Test suite** | **4,121 tests** across 185 test files. More test code than product code (72,819 vs 55,128 lines). |
 | **CI** | Every push to `main` and every pull request runs the suite on **Python 3.10 / 3.11 / 3.12 / 3.13**, plus a separate random-order run (collection-order blindness had hidden real state-leak bugs) and a `mypy` type-check job. |
 | **"Local-first" is enforced, not promised** | [`tests/test_egress_boundary.py`](https://github.com/sachinshelke/codevira/blob/main/tests/test_egress_boundary.py) walks the import graph of the shipped package with an AST scan and **fails the build** if any module other than `egress.py` imports a network client. |
 | **Adversarial testing** | [`scripts/chaos_smoke.py`](https://github.com/sachinshelke/codevira/blob/main/scripts/chaos_smoke.py) runs 8 hostile scenarios — SIGKILL during a held lock, symlink traversal, malformed MCP payloads, corrupt-JSONL degradation, read-only directories. |
-| **No destructive MCP tools** | Every MCP tool carries `destructiveHint=false`. The only destructive operations (`reset`, `uninstall`) are CLI-only and require a typed confirmation — an autonomous agent cannot reach them. |
+| **No destructive MCP tools** | Every MCP tool carries `destructiveHint=false`. The only destructive operations (`reset`, `uninstall`) are CLI-only and ask for confirmation — an autonomous agent cannot reach them. |
 | **Reversible memory** | After a default `init`, `.codevira/` is not git-tracked — so `git revert` can't undo a bad migration or an accidental wipe. `codevira memory snapshot` + `codevira memory undo` can, and the undo is itself undoable. |
 
 ---
@@ -268,11 +269,11 @@ below is checked by the build, not asserted in this file.
 
 | Production-stable | Known-limited |
 |---|---|
-| Cross-IDE decision memory via in-repo JSONL | Hard `PreToolUse` enforcement at **edit time** is Claude Code only; other IDEs read `AGENTS.md` (advisory) and are backstopped at the commit boundary |
+| Cross-IDE decision memory via in-repo JSONL | Hard `PreToolUse` enforcement at **edit time** is verified on Claude Code only; Antigravity gets a hook too but it is not yet confirmed in a live session, and other IDEs read `AGENTS.md` (advisory) and are backstopped at the commit boundary |
 | `do_not_revert` enforced at the Claude Code hook **and**, in any editor, at the commit boundary (`codevira engine install-git-hook`) | Graph tools cover Python / TS / JS / Go / Rust; other languages → the AI `Read`s the file directly |
 | FTS5/BM25 decision search | Real-time multi-machine sync — by design local-first; for team sharing, run `codevira init --shared` |
 | Per-project + cross-machine project inventory (`global.db`) | No web UI — use the `codevira://decisions` MCP resource, or `codevira replay --format html` |
-| 36 MCP tools advertised in `tools/list` (37 defined — `refresh_graph` is hidden) + 26 CLI commands + 7 engine policies | The HTTP server (`codevira serve`) is single-project per launch — for daily use, stick with stdio |
+| 36 MCP tools advertised in `tools/list` (37 defined — `refresh_graph` is hidden) + 30 CLI commands + 7 engine policies | The HTTP server (`codevira serve`) is single-project per launch — for daily use, stick with stdio, or use the shared daemon for many projects |
 | Concurrent-safe storage (Posix `fcntl.flock` + Windows sentinel), thread + subprocess + chaos-tested | Windows sentinel fallback is verified in unit tests but not yet load-tested on real Windows |
 | Anti-Regression on small `Edit`/`MultiEdit` hunks | Anti-Regression does not yet detect full-file `Write` reverts; accuracy depends on `fix:` commit hygiene |
 
@@ -285,9 +286,10 @@ for. **Browser find-in-page does not search inside a closed section, so expand b
 What's in them:
 
 ```text
-CLI      init setup doctor status projects untrack index sync repair-ids observe-git
-         replay search graph memory export import engine prune reset uninstall serve
-         working induce-skills eval register-all merge-driver
+CLI      init setup daemon connect doctor status projects untrack index sync reconcile
+         repair-ids observe-git replay search graph memory export import engine prune
+         reset uninstall serve working induce-skills eval register-all merge-driver
+         merge-driver-agents
 Env      CODEVIRA_ENGINE  CODEVIRA_TOOL_PROFILE  CODEVIRA_DECISION_LOCK_MODE
          CODEVIRA_ANTI_REGRESSION_MODE  CODEVIRA_BLAST_RADIUS_MODE  CODEVIRA_GIT_HOOK_MODE
          CODEVIRA_DECISION_LOCK_CONTENT_AWARE  CODEVIRA_SESSION_LOG_ENFORCER_MODE
@@ -302,16 +304,16 @@ Env      CODEVIRA_ENGINE  CODEVIRA_TOOL_PROFILE  CODEVIRA_DECISION_LOCK_MODE
 <br>
 
 **36 tools** are advertised to AI clients via `tools/list` (**37 are defined** — a 37th,
-`refresh_graph`, is registered but hidden; humans invoke it via `codevira sync`). Every tool
+`refresh_graph`, is registered but hidden; the code graph is refreshed automatically after edits
+and by `codevira index`). Every tool
 carries MCP `ToolAnnotations` (`readOnlyHint` / `destructiveHint=false` / `idempotentHint`): most
 are read-only and can run without a confirmation prompt, and **no MCP tool is destructive** — the
 only destructive ops (`reset` / `uninstall`) are CLI-only, never exposed over MCP. Good to know
 for anyone wiring codevira into an autonomous agent.
 
 The **lean 12** (`CODEVIRA_TOOL_PROFILE=lean`) are the ones you keep — set that in the MCP
-server's `env` block to cut `tools/list` from 36 tools to 12, roughly a two-thirds smaller
-payload (~8.9K → ~3.5K tokens of fixed per-session cost). Hidden tools still work when called
-explicitly.
+server's `env` block to cut `tools/list` from 36 tools to 12 — about 60% smaller (measured on
+4.3.0: ~31 KB → ~13 KB of tool-list JSON). Hidden tools still work when called explicitly.
 
 ```text
 get_session_context · get_impact · get_node · get_roadmap · search_decisions
@@ -323,7 +325,7 @@ complete_phase · update_next_action · write_session_log
 
 | Tool | Description |
 |---|---|
-| `get_session_context` | **THE "catch me up" call.** ~500 tokens: current phase, next action, recent decisions, top tags, last session brief. |
+| `get_session_context` | **THE "catch me up" call.** Targets ~500 tokens: current phase, next action, recent decisions, top tags, last session brief. |
 | `search_decisions(query)` | FTS5/BM25 over `decisions.jsonl`. Top 5 truncated by default; `full=true` / `summary_only=true`. `all_projects=true` searches every registered repo, tagging each result with its project. |
 | `expand(ids=[…])` | Fetch full records for just the ids you care about — the summary-first complement to `search_decisions` / `list_decisions`. Read-only; in the lean 12. |
 | `list_decisions` | Paginate / filter: `since_date`, `file_pattern`, `protected_only`, `tags`, `include_superseded`. |
@@ -340,7 +342,7 @@ complete_phase · update_next_action · write_session_log
 | `mark_decision_outdated(decision_id, reason)` | Retire a decision that's simply no longer true (no successor) so it stops surfacing. Reversible via `set_decision_flag`. `do_not_revert` needs `force=True`. |
 | `reaffirm_decision(decision_id)` | Re-confirm a soft-expired `do_not_revert` lock. |
 | `set_decision_flag(decision_id, …)` | Toggle `do_not_revert` / tags / `is_outdated`. |
-| `write_session_log` | Session record: task, decisions, files changed, next steps. |
+| `write_session_log` | Session record: task, decisions, files changed, next steps. All three are stored (4.3.0 fixed a bug that dropped them). |
 
 **Roadmap** — `get_roadmap` · `get_phase` · `add_phase` · `update_phase_status` ·
 `update_next_action` · `complete_phase` · `defer_phase` · `bulk_import_phases`.
@@ -370,7 +372,7 @@ everything. See [MIGRATING.md](https://github.com/sachinshelke/codevira/blob/mai
 | `consensus_check`, `consensus_status`, `consensus_propose_supersession`, `consensus_resolve` | `origin_of` |
 | `reflect`, `get_reflections`, `list_reflections` | — |
 | `spatial_nearby`, `spatial_heat`, `spatial_neighborhood`, `spatial_affordances` | `get_impact` |
-| `distill_preferences`, `search_preferences` | the `style` panel in `get_session_context` |
+| `distill_preferences`, `search_preferences` | — (the `style` panel went with them) |
 | `get_code`, `get_signature` | read the file — both measured **zero** calls in 2.5 months |
 
 </details>
@@ -446,17 +448,18 @@ The daily-use ones are below — run `codevira <cmd> --help` for full flags:
 | `codevira untrack <path>` | Remove one stray or temporary project entry |
 | `codevira index` | Build / refresh the code-graph cache |
 | `codevira sync` | Regenerate AGENTS.md + manifest + digest from `decisions.jsonl` |
+| `codevira reconcile` | Report near-duplicate and contradicting decisions in a shared repo (report only, writes nothing) |
 | `codevira repair-ids` | Detect/repair cross-engineer decision-id collisions (`--apply`; `--semantic` reports near-duplicates) |
 | `codevira observe-git` | Classify past decisions as kept/modified/reverted from git history |
 | `codevira replay` | Browse the decisions timeline (terminal / markdown / HTML) |
 | `codevira search <query>` | Search decisions from the terminal (FTS5/BM25); `--all-projects`, `--json` |
 | `codevira graph` | Render an interactive, offline HTML viewer of decision memory |
 | `codevira memory` | `snapshot` / `undo` the memory store — the rollback path `git revert` can't give you |
-| `codevira export` / `import` | Back up / restore project memory + global learning across machines |
+| `codevira export` / `import` | Back up / restore project memory + global learning across machines (`export setup` bundles one archive; `import <archive>` restores it) |
 | `codevira engine` | `install-git-hook` installs the universal `pre-commit` backstop; `status` / `disable` / `enable` |
 | `codevira prune` | Remove orphaned project dirs, dead `global.db` rows, ghost dirs and legacy backups. Never touches decisions, IDE configs or hooks. `--dry-run` first. Most of this now happens automatically (see Upgrading & troubleshooting) |
 | `codevira reset` | Destructive cleanup of this project's memory (auto-exports first; requires a typed confirmation) |
-| `codevira uninstall` | Reverse every system write codevira made — `~/.codevira/` including snapshots, every IDE config entry, the launchd service. Preserves user content outside markers. Requires typing `uninstall` |
+| `codevira uninstall` | Reverse the system writes codevira made — `~/.codevira/` including snapshots, codevira's IDE config entries, the Claude Code hooks, and (unless `--keep-data`) each project's `.codevira/`. Preserves user content outside markers. Asks to confirm; `--dry-run` shows the plan. It does not remove the shared daemon's login service; `codevira daemon uninstall` does |
 | `codevira clean` | **Removed in 4.0.1** — it was a full uninstall mis-named as tidy-up, and its old description destroyed a real install. It now errors `invalid choice`. Use `prune` to tidy, `uninstall` to remove |
 | `codevira serve` | Start the single-project MCP HTTP server (stdio is the daily mode) |
 
@@ -520,7 +523,7 @@ codevira daemon status
 codevira setup --no-daemon  # undo: tools go back exactly as they were
 ```
 
-After `daemon install`, new projects set up with `codevira init` use it
+After `daemon install`, new projects set up with `codevira init` (or `codevira setup`) use it
 automatically (`init --no-daemon` opts out); worktrees use their main project's
 entry.
 
@@ -610,7 +613,7 @@ Full guides: [IDE config hygiene](https://github.com/sachinshelke/codevira/blob/
 ### How do I give Claude Code persistent memory across sessions?
 
 Install codevira and run `codevira init` in the project. Every new session starts with
-`get_session_context()` — a ~500-token brief of the project's decisions, current phase and next
+`get_session_context()` — a brief (targeting ~500 tokens) of the project's decisions, current phase and next
 action — instead of you re-explaining the codebase.
 
 ### Does this work with Cursor and Antigravity, or only Claude Code?
@@ -619,7 +622,8 @@ Memory works everywhere: every tool reads the same in-repo `.codevira/decisions.
 generated `AGENTS.md`. `codevira setup` writes MCP server config automatically for the tools that
 support it (Claude Code, Claude Desktop, Cursor, Antigravity; `setup --daemon` also configures
 Codex); Copilot and other agents are covered by the generated `AGENTS.md`. Hard *edit-time*
-blocking is Claude Code only — every other editor is covered at the commit boundary by
+blocking is verified on Claude Code only (Antigravity gets a hook too, not yet confirmed in a live
+session) — every other editor is covered at the commit boundary by
 `codevira engine install-git-hook`.
 
 ### I run many agents, projects and worktrees at once. Does each start its own Codevira?
@@ -651,8 +655,9 @@ account, no API key, no cloud.
 
 ### What does it cost in tokens?
 
-Tools return summaries by default, `get_session_context()` is one ~500-token call, and the
-lean-12 tool profile cuts `tools/list` from 36 tools to 12 (~8.9K → ~3.5K tokens per session).
+Tools return summaries by default, `get_session_context()` is one call that targets ~500 tokens,
+and the lean-12 tool profile cuts `tools/list` from 36 tools to 12 (about 60% smaller: ~31 KB →
+~13 KB of JSON, measured on 4.3.0).
 
 Longer answers: [FAQ.md](https://github.com/sachinshelke/codevira/blob/main/FAQ.md).
 
@@ -687,14 +692,14 @@ Contributions are genuinely welcome, and the backlog is open — see
 
 <br>
 
-Start here before your first PR. One caveat it makes loud: **82% of codevira's internal
+Start here before your first PR. One caveat it makes loud: **over 80% of codevira's internal
 imports sit inside function bodies**, so a static import graph draws this codebase as
 disconnected leaves — the arrows below are runtime call edges. The diagram also marks the
 boundaries that *don't* hold, rather than pretending the layering is clean.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/sachinshelke/codevira/main/website/assets/internals.png"
-       alt="Codevira internals: process entry points, the 48 root modules grouped by role, tools/ and engine/ as siblings, two separate persistence stacks (storage/ for decisions, indexer/ for the code graph), the jsonl_store and atomic write choke points, and on-disk layout"
+       alt="Codevira internals: process entry points, the root modules grouped by role, tools/ and engine/ as siblings, two separate persistence stacks (storage/ for decisions, indexer/ for the code graph), the jsonl_store and atomic write choke points, and on-disk layout"
        width="100%">
 </p>
 

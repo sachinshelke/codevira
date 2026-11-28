@@ -691,9 +691,9 @@ complete_phase · update_next_action · write_session_log</code></pre>
     <h2 id="cli-commands">CLI commands</h2>
 
     <details>
-      <summary><strong>26 commands — the daily-use table, plus what's safe vs destructive</strong></summary>
+      <summary><strong>30 commands — the daily-use table, plus what's safe vs destructive</strong></summary>
 
-      <p>26 subcommands. Two are internal (<code>merge-driver</code>, invoked by git's merge driver, and
+      <p>30 subcommands. Three are internal (<code>merge-driver</code> and <code>merge-driver-agents</code>, invoked by git's merge drivers, and
       <code>register-all</code>, a setup helper); three more are advanced (<code>working</code>, <code>induce-skills</code>, <code>eval</code>).
       The daily-use ones are below — run <code>codevira &lt;cmd&gt; --help</code> for full flags:</p>
 
@@ -701,10 +701,12 @@ complete_phase · update_next_action · write_session_log</code></pre>
         <table>
           <tr><th>Command</th><th>What it does</th></tr>
           <tr><td><code>codevira init</code></td><td>Opt this project in: <code>.codevira/</code> + AGENTS.md + .gitignore + git merge driver. Add <code>--shared</code> to commit memory for team sharing (default keeps it per-machine)</td></tr>
-          <tr><td><code>codevira setup</code></td><td>Detect installed AI tools + write MCP configs + Claude Code hooks</td></tr>
+          <tr><td><code>codevira setup</code></td><td>Detect installed AI tools + write MCP configs + Claude Code hooks. <code>--daemon</code> points them at the shared daemon, <code>--no-daemon</code> puts them back exactly as they were, <code>--all-projects</code> does every registered project</td></tr>
+          <tr><td><code>codevira daemon</code></td><td>The one shared local Codevira: <code>install</code> (start at login, restart on crash), <code>start</code> / <code>stop</code> / <code>restart</code> / <code>status</code>, <code>token</code> / <code>rotate-token</code>, <code>uninstall</code></td></tr>
+          <tr><td><code>codevira connect --project &lt;path&gt;</code></td><td>Small stdio bridge to the shared daemon, for clients that can only launch a command (Claude Desktop)</td></tr>
           <tr><td><code>codevira doctor</code></td><td>Health checks (read-only; ✓/⚠/✗ + a fix command each)</td></tr>
           <tr><td><code>codevira status</code></td><td>Index health + project state</td></tr>
-          <tr><td><code>codevira projects</code></td><td>List tracked projects with staleness; <code>projects archive &lt;name&gt;</code> drops one</td></tr>
+          <tr><td><code>codevira projects</code></td><td>List your projects (one row each; git worktrees are counted under their project, never listed as projects); <code>--all</code> adds leftovers and bookkeeping columns; <code>projects archive &lt;name&gt;</code> drops one</td></tr>
           <tr><td><code>codevira untrack &lt;path&gt;</code></td><td>Remove one stray or temporary project entry</td></tr>
           <tr><td><code>codevira index</code></td><td>Build / refresh the code-graph cache</td></tr>
           <tr><td><code>codevira sync</code></td><td>Regenerate AGENTS.md + manifest + digest from <code>decisions.jsonl</code></td></tr>
@@ -716,7 +718,7 @@ complete_phase · update_next_action · write_session_log</code></pre>
           <tr><td><code>codevira memory</code></td><td><code>snapshot</code> / <code>undo</code> the memory store — the rollback path <code>git revert</code> can't give you</td></tr>
           <tr><td><code>codevira export</code> / <code>import</code></td><td>Back up / restore project memory + global learning across machines</td></tr>
           <tr><td><code>codevira engine</code></td><td><code>install-git-hook</code> installs the universal <code>pre-commit</code> backstop; <code>status</code> / <code>disable</code> / <code>enable</code></td></tr>
-          <tr><td><code>codevira prune</code></td><td>Remove orphaned project dirs, dead <code>global.db</code> rows, ghost dirs and legacy backups. Never touches decisions, IDE configs or hooks. <code>--dry-run</code> first</td></tr>
+          <tr><td><code>codevira prune</code></td><td>Remove orphaned project dirs, dead <code>global.db</code> rows, ghost dirs and legacy backups. Never touches decisions, IDE configs or hooks. <code>--dry-run</code> first. Most of this now happens automatically</td></tr>
           <tr><td><code>codevira reset</code></td><td>Destructive cleanup of this project's memory (auto-exports first; requires a typed confirmation)</td></tr>
           <tr><td><code>codevira uninstall</code></td><td>Reverse every system write codevira made — <code>~/.codevira/</code> including snapshots, every IDE config entry, the launchd service. Preserves user content outside markers. Requires typing <code>uninstall</code></td></tr>
           <tr><td><code>codevira clean</code></td><td><strong>Removed in 4.0.1</strong> — it was a full uninstall mis-named as tidy-up, and its old description destroyed a real install. It now errors <code>invalid choice</code>. Use <code>prune</code> to tidy, <code>uninstall</code> to remove</td></tr>
@@ -767,6 +769,24 @@ complete_phase · update_next_action · write_session_log</code></pre>
       <a href="https://github.com/sachinshelke/codevira/blob/main/docs/architecture.md"><code>docs/architecture.md</code></a> § "Concurrent-write safety".</p>
     </details>
 
+    <h3 id="one-shared-codevira-for-many-agents-optional">One shared Codevira for many agents (optional)</h3>
+
+    <p>By default each AI tool starts its own codevira process for each project. With many agents,
+    worktrees and projects open at once that adds up. Switch to one shared local process instead:</p>
+
+    <pre><code>codevira daemon install     # macOS: start at login, restart on crash
+codevira setup --daemon     # point this project's AI tools at it
+codevira daemon status
+codevira setup --no-daemon  # undo: tools go back exactly as they were</code></pre>
+
+    <p>After <code>daemon install</code>, new projects set up with <code>codevira init</code> use it automatically
+    (<code>init --no-daemon</code> opts out); worktrees use their main project's entry. Each request carries
+    its project (<code>X-Codevira-Project</code>), so memory still lands in the right project; a request
+    without one is refused and writes nothing. The daemon listens on 127.0.0.1 only and needs the
+    token in <code>~/.codevira/daemon/token</code>. Claude Desktop connects through
+    <code>codevira connect --project &lt;path&gt;</code>. Codex gets a <code>[mcp_servers.&lt;name&gt;]</code> table in
+    <code>~/.codex/config.toml</code>; only that table changes.</p>
+
     <hr class="rule">
 
     <h2 id="upgrading--troubleshooting">Upgrading &amp; troubleshooting</h2>
@@ -774,6 +794,19 @@ complete_phase · update_next_action · write_session_log</code></pre>
     <p><strong>Upgrading is automatic</strong> — codevira migrates your memory on the first server start after an
     upgrade, with no manual steps, and your existing decisions stay put. (After a
     <code>pipx upgrade codevira</code>, restart your IDE so its MCP server reloads the new binary.)</p>
+
+    <p><strong>A server still running the old version refuses instead of mixing versions.</strong> The
+    upgrade rewrites the package while your AI tools keep their servers running. From 4.3.0 every
+    tool call first checks that the installed package is still the one the process started with;
+    if not it returns <code>codevira_upgraded</code>, reads and writes nothing, and asks you to restart
+    the AI tool. The shared daemon restarts itself instead, on the same port with the same token.</p>
+
+    <p><strong>Git worktrees.</strong> A linked worktree is not a project: it shares its main checkout's
+    memory and is never registered. On the first start after upgrading, codevira removes the
+    leftovers older versions made (cache-only dirs and registry rows of worktrees and vanished
+    paths), then collects worktree caches by itself at most once a day: those of worktrees git no
+    longer lists, and those unused for 30 days. Locked worktrees are kept, and anything holding
+    memory is never removed. The removed list is in <code>~/.codevira/logs/prune-&lt;time&gt;.json</code>.</p>
 
     <p>If an IDE then shows the wrong project, doesn't show codevira at all, or memory looks missing,
     it's almost always a stale IDE-config entry rather than lost data. Two fixes cover most cases:
@@ -799,9 +832,20 @@ complete_phase · update_next_action · write_session_log</code></pre>
 
     <p>Memory works everywhere: every tool reads the same in-repo <code>.codevira/decisions.jsonl</code> and the
     generated <code>AGENTS.md</code>. <code>codevira setup</code> writes MCP server config automatically for the tools that
-    support it (Claude Code, Claude Desktop, Cursor, Antigravity); Codex, Copilot and other agents are
-    covered by the generated <code>AGENTS.md</code>. Hard <em>edit-time</em> blocking is Claude Code only — every other
-    editor is covered at the commit boundary by <code>codevira engine install-git-hook</code>.</p>
+    support it (Claude Code, Claude Desktop, Cursor, Antigravity; <code>setup --daemon</code> also configures
+    Codex); Copilot and other agents are covered by the generated <code>AGENTS.md</code>. Hard <em>edit-time</em>
+    blocking is Claude Code only — every other editor is covered at the commit boundary by
+    <code>codevira engine install-git-hook</code>.</p>
+
+    <h3 id="i-run-many-agents-projects-and-worktrees-at-once-does-each-start-its-own-codevira">I run many agents, projects and worktrees at once. Does each start its own Codevira?</h3>
+
+    <p>By default, yes: every AI tool session starts one codevira process for its project. Run
+    <code>codevira daemon install</code> and <code>codevira setup --daemon</code> (add <code>--all-projects</code> for every
+    registered project) and they all share one local process instead. Each tool's entry names its
+    project and is sent with every call, so memory still lands in the right project; a call that
+    names none is refused. Worktrees need nothing: Claude Code uses the main project's entry for
+    them. After <code>daemon install</code>, new projects set up with <code>codevira init</code> join automatically;
+    <code>codevira setup --no-daemon</code> undoes it for a project.</p>
 
     <h3 id="how-is-this-different-from-a-hand-written-claudemd-or-agentsmd">How is this different from a hand-written <code>CLAUDE.md</code> or <code>AGENTS.md</code>?</h3>
 

@@ -172,23 +172,29 @@ No need to re-explain. Switch to Antigravity to run tests — same memory. The A
 
 ### Which transport should I use — stdio or HTTP?
 
-**Short answer: stdio.** `codevira setup` (or `codevira init`) sets this up as one user-scope server, and it handles every project automatically.
+**Two supported setups; both handle every project.**
 
-| Client | Use | Why |
+| Setup | What runs | Use it when |
 |--------|-----|-----|
-| Claude Desktop (app) | stdio | Desktop app only supports `command`+`args` config |
-| Claude Code CLI | stdio | Both work; stdio handles multi-project automatically |
-| Cursor | stdio | These tools use `command`+`args` config |
-| Google Antigravity | stdio | Same |
+| **Per-session stdio** (default) | each AI tool session starts its own `codevira` for its project | one or two tools and projects open at a time |
+| **Shared daemon** (4.3.0, optional) | one local process for every agent, project and worktree | many agents, worktrees or projects at once: indexing and file watching happen once, not per session |
 
-**Stdio** (default + recommended): the MCP client spawns `codevira` as a subprocess for each open workspace, bound to that project via the client's workspace roots, with its own memory from `~/.codevira/projects/<key>/`. One user-scope registration covers every project — zero per-project config after `codevira setup`.
+**Switching to the shared daemon:**
 
-**HTTP/HTTPS** — **Preview in v1.7, single-project only.** The HTTP server binds to one project at startup and cannot switch contexts per request. Useful only when:
-- You need Claude.ai (web) support (single-project anyway)
-- You're running Codevira in a headless/remote environment
-- You want a long-lived process for diagnostics
+```bash
+codevira daemon install                 # macOS: start at login, restart on crash
+codevira setup --daemon --all-projects  # point every registered project's AI tools at it
+```
 
-**Multi-project HTTPS is still on the roadmap** (see [ROADMAP.md](ROADMAP.md)) — when implemented, the server will read the MCP `initialize` handshake's `rootUri` to route each AI session to the right project. Until then, stdio is the answer for multi-project work, and `codevira setup` configures it for every detected AI tool in one command.
+The daemon listens on 127.0.0.1 only and needs the token in `~/.codevira/daemon/token`. Each AI
+tool's entry names its project (`X-Codevira-Project` header, written for you), and every call
+carries it, so memory lands in the right project; a call that names none is refused and writes
+nothing. Claude Code, Cursor, Antigravity and Codex talk to it over HTTP; Claude Desktop, which
+only runs commands, goes through `codevira connect --project <path>`. Worktrees use their main
+project's entry. `codevira setup --no-daemon` restores a project's previous config exactly.
+
+**`codevira serve`** is the older single-project HTTP server (one project per process); the
+shared daemon replaces it for multi-project use.
 
 ### How do I configure Claude Desktop specifically?
 

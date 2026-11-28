@@ -239,26 +239,36 @@ codevira setup</pre>
     <span class="k">"codevira"</span>: { <span class="k">"command"</span>: <span class="s">"codevira"</span>, <span class="k">"args"</span>: [] }
   }
 }</pre>
+    <h3>One shared Codevira for every agent <span class="pill">4.3</span></h3>
+    <p>By default each AI tool session starts its own codevira. With many agents, worktrees
+    and projects open, switch them all to one local process:</p>
+    <pre>codevira daemon install                 <span class="c"># macOS: start at login, restart on crash</span>
+codevira setup --daemon --all-projects  <span class="c"># point every project's AI tools at it</span></pre>
+    <p>It listens on 127.0.0.1 only and needs a token. Each tool's entry names its project and
+    every call carries it, so memory lands in the right project; a call that names none is
+    refused. Worktrees use their main project's entry. Every edited config is backed up first;
+    <code>codevira setup --no-daemon</code> restores it exactly.</p>
     <div class="note">Verify a connection any time with <code>codevira doctor</code> — it
     reports which project the server bound to and why, plus an MCP-visibility check for
     Claude Code.</div>
 
     <h2 id="commands">CLI commands</h2>
-    <p>26 commands total; <code>codevira &lt;cmd&gt; --help</code> shows flags for any one.
+    <p>30 commands total; <code>codevira &lt;cmd&gt; --help</code> shows flags for any one.
     The daily drivers:</p>
     <table>
       <tr><th>Command</th><th>What it does</th></tr>
-      <tr><td><code>codevira setup</code></td><td>Detect AI tools + write MCP configs + Claude Code hooks</td></tr>
+      <tr><td><code>codevira setup</code></td><td>Detect AI tools + write MCP configs + Claude Code hooks. <code>--daemon</code> points them at the shared daemon, <code>--no-daemon</code> restores them exactly, <code>--all-projects</code> does every registered project</td></tr>
+      <tr><td><code>codevira daemon</code> <span class="pill">4.3</span></td><td>The one shared local Codevira: <code>install</code> (start at login, restart on crash), <code>start</code> / <code>stop</code> / <code>restart</code> / <code>status</code>, <code>token</code> / <code>rotate-token</code>, <code>uninstall</code></td></tr>
+      <tr><td><code>codevira connect</code> <span class="pill">4.3</span></td><td>Stdio bridge to the shared daemon for clients that can only launch a command (Claude Desktop)</td></tr>
       <tr><td><code>codevira doctor</code></td><td>Read-only health check (✓ / ⚠ / ✗ with exact fix commands)</td></tr>
       <tr><td><code>codevira status</code></td><td>Index health + project state</td></tr>
-      <tr><td><code>codevira projects</code></td><td>List tracked projects with staleness; <code>projects archive &lt;name&gt;</code></td></tr>
+      <tr><td><code>codevira projects</code></td><td>One row per real project, worktrees counted under it; <code>--all</code> shows leftovers too; <code>projects archive &lt;name&gt;</code></td></tr>
       <tr><td><code>codevira index</code></td><td>Build / refresh the code graph cache</td></tr>
       <tr><td><code>codevira sync</code></td><td>Regenerate AGENTS.md + manifest from <code>decisions.jsonl</code></td></tr>
       <tr><td><code>codevira repair-ids</code> <span class="pill">3.7</span></td><td>Detect/repair cross-engineer decision-id collisions (<code>--apply</code>; <code>--semantic</code> reports near-duplicate decisions)</td></tr>
       <tr><td><code>codevira replay</code></td><td>Browse the decision timeline (terminal / markdown / HTML)</td></tr>
       <tr><td><code>codevira search</code> <span class="pill">3.6</span></td><td>Search decisions from the terminal; <code>--all-projects</code> searches every registered repo, <code>--json</code> for scripts</td></tr>
       <tr><td><code>codevira eval</code> <span class="pill">3.5</span></td><td>Score read-side relevance (recall@k / MRR) on self-derived cases</td></tr>
-      <tr><td><code>codevira tune-weights</code> <span class="pill">3.5</span></td><td>Learn ranking weights from your memory; persist only a proven win</td></tr>
             <tr><td><code>codevira uninstall</code></td><td>Reverse every system write codevira made (<code>--keep-data</code> to keep memory)</td></tr>
     </table>
 
@@ -337,6 +347,8 @@ codevira setup</pre>
       <tr><td>Agent reads memory from the wrong project</td><td><code>codevira doctor</code> shows which project the server bound to and why. A shared, user-scope server resolves per-call from the client's workspace roots (v3.4+).</td></tr>
       <tr><td>“0 decisions” / empty results</td><td>Decisions are keyword-searched (FTS5/BM25). Query the rarest distinct keyword; <code>search_decisions</code> is not semantic by default.</td></tr>
       <tr><td>Stale code graph after edits</td><td>The live watcher + git post-commit hook normally keep it fresh; run <code>codevira index</code> to force a rebuild.</td></tr>
+      <tr><td>A tool call returns <code>codevira_upgraded</code></td><td>Codevira was upgraded while that AI tool's server kept running. Restart the AI tool; nothing was read or written. The shared daemon restarts itself.</td></tr>
+      <tr><td><code>codevira projects</code> lists worktrees or leftovers</td><td>4.3 removes cache-only leftovers on its first start and collects worktree caches by itself afterwards; the removed list is in <code>~/.codevira/logs/prune-&lt;time&gt;.json</code>.</td></tr>
       <tr><td>Starting fresh</td><td><code>codevira reset</code> (auto-exports decisions first) or <code>codevira uninstall</code> to reverse every system write.</td></tr>
     </table>
     <div class="note"><span class="pill">3.7.1</span> <strong>Upgrading is automatic.</strong>

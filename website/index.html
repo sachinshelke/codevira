@@ -669,6 +669,21 @@
         concurrent edits. Default stays per-machine, so unrelated projects never bleed
         together. Opt-in.</p>
       </div>
+      <div class="card glass reveal">
+        <div class="icon">🧩</div>
+        <h3>One Codevira for every agent <span class="tag">4.3</span></h3>
+        <p>Twenty agents across four projects and their worktrees share <strong>one</strong>
+        local process instead of one each. Every call names its project, so memory never lands
+        in the wrong one. <code>codevira daemon install</code>, then
+        <code>codevira setup --daemon</code>. Opt-in, fully reversible.</p>
+      </div>
+      <div class="card glass reveal">
+        <div class="icon">🌿</div>
+        <h3>Worktrees without the clutter <span class="tag">4.3</span></h3>
+        <p>A git worktree shares its project's memory and is never registered as a project.
+        Leftover caches of deleted worktrees are cleaned up automatically, and saving a file
+        re-indexes only that file.</p>
+      </div>
     </div>
     <p class="tabnote reveal" style="text-align:center">The <strong>hard block</strong> now runs two ways. In <strong>Claude Code</strong> (and Antigravity), a <code style="font-family:var(--mono)">PreToolUse</code> hook refuses the edit before it touches disk. In <strong>every other editor</strong> — Cursor, Codex, Copilot — an opt-in git <code style="font-family:var(--mono)">pre-commit</code> hook (<code style="font-family:var(--mono)">codevira engine install-git-hook</code>) runs the same engine at the commit boundary, so the veto is physical there too — because every editor commits with git. Without the git hook, those tools still get the decisions as strong <code style="font-family:var(--mono)">AGENTS.md</code> guidance. Shared <em>memory</em> was always universal; as of <strong>4.0</strong>, hard <em>enforcement</em> is too — at whatever point each tool reaches.</p>
   </section>

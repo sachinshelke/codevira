@@ -21,6 +21,28 @@ No manual steps. Restart your IDE after upgrading so its server reloads.
 - **If you renamed a project before upgrading**, its roadmap is still under the
   old key: run `scripts/codevira-memory restore <new folder>` from a checkout of
   this repository.
+- **Restart every AI tool after upgrading.** A server still running the old
+  code now refuses tool calls with `codevira_upgraded` (nothing read or written)
+  instead of loading new code into old. Servers from 4.2.0 do not have that
+  check yet, so restart them before relying on them.
+- **Worktree leftovers are cleaned automatically.** On the first start,
+  `~/.codevira/projects/` dirs that hold only rebuildable caches (`graph.db`,
+  `fixes.db`) and registry rows of git worktrees or vanished paths are removed;
+  anything holding memory is kept. The list is in
+  `~/.codevira/logs/prune-<time>.json`. `codevira projects` then shows one row
+  per real project; `--all` shows the rest.
+- **Optional: one shared Codevira for all projects.** Nothing changes unless you
+  run it:
+
+  ```bash
+  codevira daemon install              # macOS: start at login, restart on crash
+  codevira setup --daemon --all-projects
+  ```
+
+  Restart your AI tools afterwards. Every edited config is backed up under
+  `~/.codevira/backups/client-configs/`; `codevira setup --no-daemon` (per
+  project) and `codevira daemon uninstall` put things back. Claude Desktop and
+  Antigravity global entries that name no project are left as they are.
 
 ## Upgrading to 4.1.0
 

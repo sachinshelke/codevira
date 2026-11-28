@@ -145,6 +145,38 @@ corrupt files, symlink traversal, malformed MCP payloads, etc.), see
 
 The current commit passes 29 of 29 attacks.
 
+## One shared daemon (optional, 4.3.0)
+
+By default each AI tool session spawns its own stdio server. `codevira daemon` is a single
+long-running process (127.0.0.1 only, Bearer token in `~/.codevira/daemon/token`, Host and Origin
+checked) that serves every session over MCP Streamable HTTP in stateless mode.
+
+- **Project per request, never guessed.** The `X-Codevira-Project` header (or `?project=`) is put
+  in a ContextVar before the MCP layer sees the request; `paths._resolve_project_root` reads it
+  and raises `ProjectNotBoundError` when it is absent, so an unbound call writes nothing. There
+  is no fallback to the daemon's own folder. (The July 2026 shared-server design failed because
+  it guessed from cwd and last use; see D000128 and its supersession D00014J.)
+- **Background work keeps its project.** Threads and timers started for a request run under
+  `with_current_project`; the fan-out buffer, auto-init state, watcher circuit breaker and index
+  lock are per project.
+- **One slow call does not stall the rest.** Sync tool handlers run in `asyncio.to_thread`.
+- **Watchers are per project and lazy**: started on first use, stopped after 15 idle minutes.
+- **Lifecycle**: `daemon install` writes a launchd agent (`KeepAlive` on crash). The daemon
+  re-executes itself, same pid, port and token, when the installed package changes on disk
+  (`_code_identity`), and keeps `daemon.log` under 10 MB.
+- **Clients**: `codevira setup --daemon` writes per-project HTTP entries (header = project root;
+  the token only in user-level files, 0600) with a backup and a byte-exact `--no-daemon` revert.
+  Claude Code resolves a worktree session to the main checkout's entry, so worktrees need none.
+
+## Git worktrees
+
+A linked worktree is not a project. Memory resolves to the main checkout
+(`storage.paths._main_worktree_root`); `register_project` refuses worktree paths; the worktree's
+rebuildable caches live under `~/.codevira/projects/<main-key>/worktrees/<worktree-key>/` and are
+collected automatically (`worktree_registry.gc_worktree_caches`: gone from `git worktree list`,
+or unused 30 days; locked worktrees kept). `CODEVIRA_WORKTREE_ISOLATED=1` restores per-worktree
+projects.
+
 ## Source-of-truth vs cache
 
 | Layer | Files | Lifetime |

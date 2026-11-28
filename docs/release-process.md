@@ -24,14 +24,18 @@ This process replaces trust with evidence.
 | **G2** | First-contact e2e (4 fixtures) | `make test-e2e` exit 0 | `make release-gauntlet` + GitHub Actions |
 | **G2.5** | Cold-install wheel smoke | `scripts/cold_install_smoke.sh` exit 0 | `make release-gauntlet` |
 | **G3** | Real-IDE smoke | `scripts/check_real_ide_smoke.sh` exit 0 | `make release-gauntlet` |
-| **G4** | Crash-log clean | `grep -c '^CRASH:' ~/.codevira/logs/crashes.log` is 0 | `make release-gauntlet` |
-| **G5** | Human verification | Maintainer set `G5_human_confirmed: true` | `.claude/hooks/pre-release-block.sh` |
+| **G4** | Crash-log clean | `grep -c '^CRASH:' "${CODEVIRA_HOME:-$HOME/.codevira}/logs/crashes.log"` is 0 (a missing log passes; a non-zero count records `"warn"`; an unreadable log records `"skipped"`) | `make release-gauntlet` |
+| **G5** | Human verification | Maintainer set `G5_human_confirmed: true` | `.claude/hooks/pre-release-block.sh` + `make release-publish` |
 
 Every gate in `.release-evidence/<version>.json` must be `true` for the
 PreToolUse hook to allow `twine upload` — including gates added after
 this table was written, which the hook enforces without being told about
 them. G1.5/G1.6/G1.7/G2.5 were added in 2.1.2 and went unenforced for
 seven releases because the hook named its gates by hand.
+
+The evidence file also records the `commit` it was produced on, and the
+hook refuses to publish when that commit is not the current `HEAD`:
+gates that passed before a later commit say nothing about it.
 
 The one tolerated exception is **G4 = `"warn"`**: a crash log records
 history, and the release may be what fixes it. `"skipped"` is never a
@@ -103,20 +107,25 @@ This checks:
 - Local is in sync with origin.
 - Version matches across `pyproject.toml` + `mcp_server/__init__.py`.
 - CHANGELOG.md has `## [X.Y.Z]` entry.
+- No commit touching `mcp_server/` or `indexer/` landed after the last
+  commit that touched `CHANGELOG.md` (the entry must describe the wheel).
 - If tag `vX.Y.Z` exists, it points at HEAD.
 
 Fix any failure before proceeding.
 
-### 5. Run the gauntlet (G1–G4)
+### 5. Run the gauntlet (G1–G4, with the G1.x and G2.5 sub-gates)
 
 ```bash
 make release-gauntlet
 ```
 
-This runs G1 (unit), G1.5-G1.7, G2 (e2e), G2.5 (cold-install), G3
+This runs G1 (unit), G1.5-G1.9 (round-trip, help text, sandboxed parent,
+docs subcommands, CI green), G2 (e2e), G2.5 (cold-install), G3
 (real-IDE smoke), G4 (crash log) and writes
-`.release-evidence/X.Y.Z.json`. If any gate fails, the gauntlet exits
-non-zero and no evidence file is finalized.
+`.release-evidence/X.Y.Z.json`. If a gate fails, the gauntlet exits
+non-zero and no evidence file is finalized. G1.9 needs the commit pushed
+and CI finished: it asks GitHub via `gh`, and records `"skipped"` (which
+blocks publishing) if it cannot tell.
 
 A gate may also record `"skipped"`, meaning it could not run. **That is
 not a pass and the publish hook refuses it.** G3 read `"skipped"` in
@@ -138,11 +147,14 @@ Expected structure:
 ```json
 {
   "version": "X.Y.Z",
+  "commit": "<HEAD sha the gates ran on>",
   "timestamp": "2026-05-16T20:00:00Z",
   "G1_unit_tests": true,
   "G1_5_mcp_roundtrip": true,
   "G1_6_help_text_consistency": true,
   "G1_7_sandboxed_parent": true,
+  "G1_8_docs_subcommands": true,
+  "G1_9_ci_green": true,
   "G2_first_contact": true,
   "G2_5_cold_install_smoke": true,
   "G3_real_ide_smoke": true,
@@ -210,9 +222,12 @@ import json
 p = '.release-evidence/X.Y.Z.json'
 d = json.load(open(p))
 d['G5_human_confirmed'] = True
-d['G5_verified_by'] = 'YOUR-NAME'
-d['G5_verified_at'] = 'YYYY-MM-DDTHH:MM:SSZ'
-d['G5_notes'] = 'Tested on <machine>, fresh pipx install, against <project name>.'
+d['G5_confirmed_by'] = 'YOUR-NAME'
+d['G5_confirmed_at'] = 'YYYY-MM-DDTHH:MM:SSZ'
+# Do NOT add other keys starting with G<digit> (e.g. G5_notes): the hook
+# treats every such key as a gate that must be true. Put free text under
+# a non-gate key such as "note".
+d['note'] = 'Tested on <machine>, fresh pipx install, against <project name>.'
 json.dump(d, open(p, 'w'), indent=2)
 "
 ```
@@ -226,7 +241,8 @@ twine upload dist/*
 ```
 
 The PreToolUse hook will allow this command **only if**
-`.release-evidence/X.Y.Z.json` shows all 5 gates pass. If anything
+`.release-evidence/X.Y.Z.json` shows every gate passing (G4 may be
+`"warn"`) and was produced on the current `HEAD`. If anything
 is missing or `G5_human_confirmed=false`, the hook blocks with a
 detailed error message.
 
@@ -273,7 +289,9 @@ failure mode: a release that uploaded but is broken on actual install.
 
 ### Gauntlet failed
 
-The gauntlet generates evidence ONLY if G1–G4 pass. If you see
+The gauntlet writes the evidence file only after every gate has run
+without a hard failure (a gate that merely could not run is recorded as
+`"skipped"` and still blocks publishing). If you see
 `✗ G2 FAILED` and no evidence file, that's correct behavior — the
 release is blocked at the source. Fix the failing tests, commit,
 re-run.
@@ -348,7 +366,8 @@ make help                       # show all targets
 make dev                        # install [dev] deps + pre-commit hooks
 make ci                         # mirrors GitHub Actions CI
 make release-verify-version     # gate 0: version coherence + git state
-make release-gauntlet           # gates G1-G4
+make release-gauntlet           # gates G1-G4 incl. G1.5-G1.9, G2.5; writes evidence
+make release-evidence           # print the evidence file for this version
 make release-build              # build dist/
 make release-dry-run            # twine check dist/*
 make release-publish            # twine upload (hook-gated)

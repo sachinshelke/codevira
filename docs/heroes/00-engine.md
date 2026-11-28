@@ -1,5 +1,7 @@
 # Hero 0 — The Engine (shared infrastructure for all 10 policies)
 
+> **Status (4.3.0): shipped; this page describes the v2.0 design and has drifted.** Current facts: 7 policies register by default (`DecisionLock`, `AntiRegression`, `BlastRadiusVeto`, `RelevanceInject`, `PostEditGraphRefresh`, `SessionLogEnforcer`, `TokenBudgetPersist`); Heroes 3, 7, 9 and 10 were removed and Hero 5 became `RelevanceInject`. Wiring lives in `mcp_server/engine/wiring/` (Claude Code hooks, Antigravity hooks, a git pre-commit hook, MCP dispatch). The user-facing surface is `codevira engine {status,enable,disable,install-hooks,install-git-hook,pre-commit,handle}` and the kill switch `CODEVIRA_ENGINE=0`. These named below do not exist: `codevira hooks install`, `codevira config policy`, `codevira fix-noted`, `mcp_server/engine/scope_contract.py` and the `preferences` signal. Latency, size and token figures below are v2.0-era design targets or Week-1/2 measurements (`docs/v2-execution-log.md`), not re-measured on 4.3.0.
+
 > The engine has no user-facing pitch. Users only see Heroes 1-10. But the engine **is** the architecture: build it once, and the 10 heroes become ~100-300 LOC each. Build it badly and every hero becomes 1000-LOC duplication.
 
 This is written first because Heroes 1-10 all depend on it. Two weeks budgeted (Weeks 1-2 of v2.0).

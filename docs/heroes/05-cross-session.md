@@ -1,5 +1,7 @@
 # Hero 5 — Cross-Session Consistency
 
+> **Status (4.3.0): shipped, but not as written below.** The `CrossSessionConsistency` policy this page specifies was deleted in 2.2.0 and replaced by `RelevanceInject` (`mcp_server/engine/policies/relevance_inject.py`), which keeps the idea (inject relevant prior decisions on `UserPromptSubmit`) with a different mechanism: tag + file + FTS5/BM25 scoring weighted by outcome and recency, at most 3 decisions, a 600-token cap, and nothing injected when no decision scores at least 0.10. Real settings: `CODEVIRA_INJECT_MODE` (`off`|`inject`), `CODEVIRA_INJECT_MAX_DECISIONS`, `CODEVIRA_INJECT_MAX_TOKENS`, `CODEVIRA_INJECT_MIN_SCORE`. `CODEVIRA_CROSS_SESSION_*`, the `decisions.db` table and `cross_session.py` named below no longer exist; decisions live in `.codevira/decisions.jsonl`. See [architecture.md](../architecture.md#relevance-gated-injection) for the current flow.
+
 > "Last week we decided on Tailwind. Don't propose Bootstrap today and forget."
 
 The third policy hero. Where Heroes 1 and 4 were `PRE_TOOL_USE` blockers, Hero 5 is a `USER_PROMPT_SUBMIT` **injector**: when the user types a prompt, codevira surfaces relevant prior decisions into the AI's context — proactively, before the AI proposes anything.

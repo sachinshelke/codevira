@@ -1,5 +1,7 @@
 # Hero 4 — Blast-Radius Veto
 
+> **Status (4.3.0): shipped and on by default (`block`).** Corrections to the text below: configuration is environment variables only (`CODEVIRA_BLAST_RADIUS_MODE`, `CODEVIRA_BLAST_RADIUS_THRESHOLD`, default 5, and `CODEVIRA_BLAST_RADIUS_WARN_THRESHOLD`, default 3); the `policies:` block in `config.yaml`, the `bypass_with_decision_id` setting and the `--unsafe` flag are not implemented, and the override named in the block message is `CODEVIRA_BLAST_RADIUS_MODE=warn`, not `CODEVIRA_BLAST_RADIUS=warn`. Signature detection has per-language patterns for Python, JavaScript, TypeScript, Go, Rust, Java and C#; other extensions fall back to all patterns.
+
 > The first real **policy hero** in v2.0. Engine plumbing (Week 1) and Pillar 1 hooks (Week 3) make this trivially small — Hero 4 is just a `Policy` plugin that calls `signals.impact(file)` in `PreToolUse`. The value isn't in the lines of code; it's in catching the silent migration disaster.
 
 Sprint week: **Week 4**. Goal: ship a policy that blocks (or warns) when an AI tries to rename a function or change a public signature without realizing N other files depend on it.

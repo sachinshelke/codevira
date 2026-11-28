@@ -1,5 +1,7 @@
 # Hero 6 — Token Budget Live View
 
+> **Status (4.3.0): half shipped.** The `TokenBudgetPersist` policy is registered and, on `Stop`, appends the session's token summary to `<data dir>/logs/token_budget.jsonl` (telemetry only; it never blocks, warns or injects; `off` disables it). The `codevira budget` command and `mcp_server/cli_budget.py` described below were deleted in 2.2.0: there is no user-facing viewer, so read the JSONL file directly. Timings and token figures below are design targets, not measurements of the current code.
+
 > "How many tokens did this session burn? Where did they go? Was anything wasted?"
 
 The fourth policy hero, but the smallest one yet — most of the work is already done. Week-2 built `_persist_session_summary` (writes `token_budget.jsonl`) and `read_session_history` (reads it back). Hero 6 is just two thin pieces:

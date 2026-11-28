@@ -1,5 +1,7 @@
 # Hero 8 — Decision Replay
 
+> **Status (4.3.0): shipped.** `codevira replay [--query Q] [--since 7d|30d|90d] [--top N] [--format terminal|markdown|html] [--out FILE] [--project PATH] [--ascii]` and the MCP resources `codevira://decisions` and `codevira://decisions/<query>` exist. Correction: it reads `.codevira/decisions.jsonl`, `outcomes.jsonl` and `sessions.jsonl`, not SQL tables; Hero 10, named below as a data source, was removed.
+
 > "Six months from now, you stare at this code: 'why is auth done this way?' Codevira already has the answer."
 
 The tenth (and final!) policy hero. Surfaces the project's decision history as a browsable timeline through three universal channels: MCP resource (any MCP client), CLI command (any terminal), HTML render (Claude Desktop / future MCP Apps clients).

@@ -1,5 +1,7 @@
 # Hero 1 — Active Decision Lock
 
+> **Status (4.3.0): shipped and on by default (`block`), but the data layer below is out of date.** What changed since this was written: locks live on **decisions** in `.codevira/decisions.jsonl` (`do_not_revert: true`), not on `nodes` rows in a graph database, and there is no `decisions.db`; a decision can be scoped to a file or to one symbol, so editing elsewhere in the file is allowed (3.6.0); the check is content-aware (3.5.0): a change provably unrelated to what was locked downgrades to a warning and a purely additive edit is allowed (set `CODEVIRA_DECISION_LOCK_CONTENT_AWARE=0` for the old file-presence rule); the same check also runs from the opt-in git pre-commit hook (`codevira engine install-git-hook`). Settings: `CODEVIRA_DECISION_LOCK_MODE` (`off`|`warn`|`block`) and `CODEVIRA_DECISION_LOCK_CONTENT_AWARE`. **There is no `codevira unlock` command.** To release a lock, call `set_decision_flag(decision_id, do_not_revert=false)` or `supersede_decision(...)`, after the user agrees.
+
 > "No, you can't undo that — we explicitly decided this six months ago and you don't have the context."
 
 The second policy hero in v2.0. When the AI proposes an Edit/Write to a file that has architectural decisions marked `do_not_revert`, Codevira refuses the edit until the user (not the AI) explicitly unlocks. The point isn't to make the AI's life hard — it's to surface that **the user already thought about this** before the AI silently rewrites it.

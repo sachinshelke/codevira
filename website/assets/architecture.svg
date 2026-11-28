@@ -52,7 +52,7 @@
   <!-- ================= BAND A : ENTRY POINTS ================= -->
   <rect x="24" y="76" width="694" height="132" rx="14" fill="#ecf0f6" stroke="#dfe4ec" stroke-width="1"/>
   <text class="eyebrow" x="40" y="100">ENTRY POINTS</text>
-  <text class="cap" x="142" y="100">setup configures exactly these four MCP clients. Windsurf and Gemini-CLI are not targets.</text>
+  <text class="cap" x="142" y="100">setup configures exactly these four MCP clients.</text>
 
   <!-- A1 Claude Code -->
   <rect x="38" y="108" width="106" height="86" rx="11" fill="#ffffff" stroke="#dfe4ec" stroke-width="1" filter="url(#sh)"/>

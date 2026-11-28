@@ -3,7 +3,7 @@
 # check_real_ide_smoke.sh — G3 of the release gauntlet.
 #
 # Verifies codevira appears connected in real IDE configs (Claude Code,
-# Claude Desktop, Cursor, Windsurf, Antigravity) AND that an MCP stdio
+# Claude Desktop, Cursor, Antigravity) AND that an MCP stdio
 # server boots + responds to tools/list in <1s (the Claude Desktop
 # disconnect timeout).
 #
@@ -41,7 +41,6 @@ add_ide() { IDE_NAMES+=("$1"); IDE_CONFIGS+=("$2"); }
 add_ide "claude_code"     "${HOME}/.claude.json"
 add_ide "claude_desktop"  "${HOME}/Library/Application Support/Claude/claude_desktop_config.json"
 add_ide "cursor"          "${HOME}/.cursor/mcp.json"
-add_ide "windsurf"        "${HOME}/.codeium/windsurf/mcp_config.json"
 add_ide "antigravity_a"   "${HOME}/.gemini/config/mcp_config.json"
 add_ide "antigravity_b"   "${HOME}/.gemini/antigravity/mcp_config.json"
 

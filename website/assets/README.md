@@ -55,9 +55,6 @@ diagram is roughly twice the size it needs to be.
 `claude.svg`, `copilot.svg`, `gemini.svg`, `mcp.svg` are vendor marks used
 directly at small sizes. They have no PNG twin and need no render step.
 
-`windsurf.svg` is currently referenced by nothing — Windsurf is not a `setup`
-target. Left in place rather than deleted, since removing an unused vendor mark
-saves 1 KB and costs a re-download if the integration lands.
 
 ## README image URLs are absolute on purpose
 

@@ -66,7 +66,7 @@ pipx_shared.pth
 .claude/settings.local.json
 .cursor/
 
-# Note: CLAUDE.md / AGENTS.md / GEMINI.md / .windsurfrules ARE
+# Note: CLAUDE.md / AGENTS.md / GEMINI.md ARE
 # committed for the codevira project — they're how AI tools learn
 # to use codevira when working ON codevira (dogfood).
 

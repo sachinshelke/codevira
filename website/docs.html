@@ -182,7 +182,7 @@
   <main>
     <h1>Docs &amp; usage</h1>
     <p class="lead">Everything a developer needs to install Codevira, wire it into every
-    AI tool, and use the CLI + MCP surface. Local-first, MIT, ~66&nbsp;MB — no cloud,
+    AI tool, and use the CLI + MCP surface. Local-first, MIT, ~80&nbsp;MB — no cloud,
     no vectors, no account.</p>
 
     <h2 id="install">Install</h2>
@@ -200,8 +200,8 @@ codevira setup</pre>
     default that memory stays <strong>per-machine</strong> (not committed), so unrelated
     projects never bleed into each other; run <code>codevira init --shared</code> to commit
     it and share decisions with teammates on the same repo. The code graph lives in a
-    rebuildable, gitignored cache. With no ML model to load, warm tool calls return in a
-    few milliseconds.</p>
+    rebuildable, gitignored cache. With no ML model to load, the server starts in under a second
+    and warm tool calls typically take a few milliseconds.</p>
     <div class="note">Requires Python ≥ 3.10. After <code>codevira setup</code>,
     restart your AI tool so it picks up the new MCP server and (for Claude Code)
     lifecycle hooks.</div>
@@ -217,28 +217,34 @@ codevira setup</pre>
 
     <h2 id="connect">Connect your AI tools</h2>
     <p><code>codevira setup</code> auto-detects installed tools (strong signals: binary on
-    PATH + valid config) and configures each one. <span class="pill">3.7</span> By default it
-    registers <strong>one</strong> user-scope <code>codevira</code> server that resolves the
-    active project from your editor's workspace roots — so N projects don't create N entries
-    in your IDE. Opt back into per-project entries with <span class="kbd">--per-project</span>.
-    Pass <span class="kbd">--force</span> if the detector misses an install, or
+    PATH + valid config) and configures each one. What it writes depends on what the tool can
+    do: Cursor gets <strong>one</strong> user-level entry that resolves the active project from
+    the editor's workspace roots, while Claude Code and Antigravity get an entry <em>per
+    project</em>, pinned with <code>--project-dir</code>, because a project-less entry can bind a
+    session to the wrong project. Pass <span class="kbd">--force</span> with
+    <span class="kbd">--ide</span> if the detector misses an install, or
     <span class="kbd">--dry-run</span> to preview.</p>
     <table>
       <tr><th>Tool</th><th>What codevira writes</th></tr>
-      <tr><td>Claude Code</td><td>one user-scope MCP entry + PreToolUse / SessionStart lifecycle hooks (verified <strong>hard</strong> enforcement)</td></tr>
-      <tr><td>Cursor</td><td>one user-scope MCP entry (stdio, roots-resolved) + reads <code>AGENTS.md</code></td></tr>
-      <tr><td>Antigravity</td><td>per-project MCP entry (sets its own working dir per window) + a <code>PreToolUse</code> hook that surfaces and can block decision-reverting edits <span class="pill">3.7.1</span> + reads <code>AGENTS.md</code></td></tr>
-      <tr><td>Claude Desktop</td><td>per-project stdio MCP entry (<code>--project-dir</code> — can't advertise roots)</td></tr>
-      <tr><td>Codex · Copilot</td><td>read <code>AGENTS.md</code> natively — the decisions are portable, no MCP entry required</td></tr>
+      <tr><td>Claude Code</td><td>a per-project stdio entry in <code>~/.claude.json</code> (<code>projects.&lt;root&gt;.mcpServers.codevira-&lt;name&gt;</code>, pinned with <code>--project-dir</code>; a bare user-scope <code>codevira</code> entry is removed) + five lifecycle hooks (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop). Verified <strong>hard</strong> enforcement</td></tr>
+      <tr><td>Cursor</td><td>one user-level stdio entry <code>codevira</code> in <code>~/.cursor/mcp.json</code>, no project path (resolved from workspace roots) + reads <code>AGENTS.md</code></td></tr>
+      <tr><td>Antigravity</td><td>a per-project stdio entry <code>codevira-&lt;project&gt;</code> pinned with <code>--project-dir</code> (it sends no workspace roots), written to each Antigravity config under <code>~/.gemini/</code> + a <code>PreToolUse</code> hook in <code>&lt;project&gt;/.agents/hooks.json</code> that denies decision-reverting edits <span class="pill">3.7.1</span> (the hook's verdict is tested; not yet confirmed in a live Antigravity session) + reads <code>AGENTS.md</code></td></tr>
+      <tr><td>Claude Desktop</td><td>one stdio entry <code>codevira</code> in <code>claude_desktop_config.json</code>; it has no workspace signal, so the project is chosen per tool call from the call's file path</td></tr>
+      <tr><td>Codex · Copilot</td><td>read <code>AGENTS.md</code> natively — the decisions are portable, no MCP entry required. <code>codevira setup --daemon</code> additionally writes a <code>[mcp_servers.&lt;name&gt;]</code> table for Codex in <code>~/.codex/config.toml</code></td></tr>
     </table>
-    <p>Prefer manual config? Add this stdio entry to your tool's MCP config — codevira
-    resolves the active project from the client's workspace roots:</p>
+    <p>Prefer manual config? Add this stdio entry to the MCP config of a client that reports
+    its workspace roots (Claude Code, Cursor) — codevira resolves the active project from them.
+    For a client that does not, add <code>"--project-dir", "/path/to/project"</code> to
+    <code>args</code>:</p>
     <pre><span class="c">// e.g. project .mcp.json, .cursor/mcp.json</span>
 {
   <span class="k">"mcpServers"</span>: {
     <span class="k">"codevira"</span>: { <span class="k">"command"</span>: <span class="s">"codevira"</span>, <span class="k">"args"</span>: [] }
   }
 }</pre>
+    <p><code>codevira init</code> also registers the project with the tools it detects;
+    <code>codevira init --per-project</code> writes project-level files (<code>.mcp.json</code>,
+    <code>.cursor/mcp.json</code>) instead.</p>
     <h3>One shared Codevira for every agent <span class="pill">4.3</span></h3>
     <p>By default each AI tool session starts its own codevira. With many agents, worktrees
     and projects open, switch them all to one local process:</p>
@@ -247,7 +253,10 @@ codevira setup --daemon --all-projects  <span class="c"># point every project's 
     <p>It listens on 127.0.0.1 only and needs a token. Each tool's entry names its project and
     every call carries it, so memory lands in the right project; a call that names none is
     refused. Worktrees use their main project's entry. Every edited config is backed up first;
-    <code>codevira setup --no-daemon</code> restores it exactly.</p>
+    <code>codevira setup --no-daemon</code> restores it exactly. After <code>daemon install</code>,
+    <code>codevira init</code> and <code>codevira setup</code> use the daemon for new projects
+    (<code>--no-daemon</code> opts out). Claude Desktop reaches it through
+    <code>codevira connect --project &lt;path&gt;</code>.</p>
     <div class="note">Verify a connection any time with <code>codevira doctor</code> — it
     reports which project the server bound to and why, plus an MCP-visibility check for
     Claude Code.</div>
@@ -269,7 +278,7 @@ codevira setup --daemon --all-projects  <span class="c"># point every project's 
       <tr><td><code>codevira replay</code></td><td>Browse the decision timeline (terminal / markdown / HTML)</td></tr>
       <tr><td><code>codevira search</code> <span class="pill">3.6</span></td><td>Search decisions from the terminal; <code>--all-projects</code> searches every registered repo, <code>--json</code> for scripts</td></tr>
       <tr><td><code>codevira eval</code> <span class="pill">3.5</span></td><td>Score read-side relevance (recall@k / MRR) on self-derived cases</td></tr>
-            <tr><td><code>codevira uninstall</code></td><td>Reverse every system write codevira made (<code>--keep-data</code> to keep memory)</td></tr>
+            <tr><td><code>codevira uninstall</code></td><td>Reverse the system writes codevira made (<code>--keep-data</code> to keep memory; <code>--dry-run</code> to preview). It does not remove the shared daemon's login service; <code>codevira daemon uninstall</code> does</td></tr>
     </table>
 
     <h2 id="tools">MCP tool surface</h2>
@@ -277,7 +286,7 @@ codevira setup --daemon --all-projects  <span class="c"># point every project's 
     (one admin tool, <code>refresh_graph</code>, is hidden). They're summary-first by
     default — pass <code>full=true</code> or <code>expand(ids=[…])</code> for detail.
     Set <code>CODEVIRA_TOOL_PROFILE=lean</code> to advertise only the 12 daily-driver
-    tools (~71% smaller <code>tools/list</code>).</p>
+    tools (about 60% smaller <code>tools/list</code>: ~31&nbsp;KB &rarr; ~13&nbsp;KB of JSON, measured on 4.3.0).</p>
     <table>
       <tr><th>Group</th><th>Representative tools</th></tr>
       <tr><td>Orientation</td><td><code>get_session_context</code>, <code>get_roadmap</code></td></tr>
@@ -315,7 +324,7 @@ codevira setup --daemon --all-projects  <span class="c"># point every project's 
     <h3>Surface &amp; tokens</h3>
     <table>
       <tr><th>Variable</th><th>Effect</th></tr>
-      <tr><td><code>CODEVIRA_TOOL_PROFILE=lean</code></td><td>Advertise only the 12 daily-driver tools (~71% smaller <code>tools/list</code>)</td></tr>
+      <tr><td><code>CODEVIRA_TOOL_PROFILE=lean</code></td><td>Advertise only the 12 daily-driver tools (about 60% smaller <code>tools/list</code>)</td></tr>
       <tr><td><code>CODEVIRA_DECISION_DETAIL=full</code></td><td>Restore verbose (pre-v3.5) decision payloads instead of summary-first</td></tr>
     </table>
     <h3>Project tracking <span class="pill">3.7</span></h3>
@@ -335,7 +344,6 @@ codevira setup --daemon --all-projects  <span class="c"># point every project's 
     <h3>Opt-in read-side smarts <span class="pill">3.5</span></h3>
     <table>
       <tr><th>Variable</th><th>Effect</th></tr>
-      <tr><td><code>CODEVIRA_LEARNED_WEIGHTS=1</code></td><td>Use tuner-learned ranking weights at the hot path (from <code>tune-weights</code>)</td></tr>
       <tr><td><code>CODEVIRA_SYNONYM_WIDENING=1</code></td><td>Widen queries via a curated synonym map (e.g. <code>database</code> → <code>postgres</code>)</td></tr>
     </table>
 
@@ -344,7 +352,7 @@ codevira setup --daemon --all-projects  <span class="c"># point every project's 
     <table>
       <tr><th>Symptom</th><th>Fix</th></tr>
       <tr><td>Codevira tools don't show up in the AI tool</td><td>Re-run <code>codevira setup</code>, then fully restart the IDE. <code>codevira doctor</code> includes a Claude Code MCP-visibility check.</td></tr>
-      <tr><td>Agent reads memory from the wrong project</td><td><code>codevira doctor</code> shows which project the server bound to and why. A shared, user-scope server resolves per-call from the client's workspace roots (v3.4+).</td></tr>
+      <tr><td>Agent reads memory from the wrong project</td><td><code>codevira doctor</code> shows which project the server bound to and why. Claude Code and Antigravity entries are pinned to one project; Cursor's single entry resolves from the client's workspace roots. A bare <code>codevira</code> entry next to project-pinned ones can win and bind the wrong project: <code>doctor</code> flags it.</td></tr>
       <tr><td>“0 decisions” / empty results</td><td>Decisions are keyword-searched (FTS5/BM25). Query the rarest distinct keyword; <code>search_decisions</code> is not semantic by default.</td></tr>
       <tr><td>Stale code graph after edits</td><td>The live watcher + git post-commit hook normally keep it fresh; run <code>codevira index</code> to force a rebuild.</td></tr>
       <tr><td>A tool call returns <code>codevira_upgraded</code></td><td>Codevira was upgraded while that AI tool's server kept running. Restart the AI tool; nothing was read or written. The shared daemon restarts itself.</td></tr>

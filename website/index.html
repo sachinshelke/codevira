@@ -68,17 +68,17 @@
     {
       "@type": "Question",
       "name": "Do I need to run codevira init for every project?",
-      "acceptedAnswer": {"@type": "Answer", "text": "Yes — as of v3.7.0, codevira init is the explicit opt-in. Codevira tracks only the projects you initialize; a project you merely open stays inert and nothing is written, so ~/.codevira/projects/ never fills with projects you never chose. You register the MCP server once, not per project. Set CODEVIRA_AUTO_ADOPT=1 to track every project you open instead."}
+      "acceptedAnswer": {"@type": "Answer", "text": "Yes — as of v3.7.0, codevira init is the explicit opt-in. Codevira tracks only the projects you initialize; a project you merely open stays inert and nothing is written, so ~/.codevira/projects/ never fills with projects you never chose. Cursor's single entry covers every project; Claude Code and Antigravity get one entry per project. Set CODEVIRA_AUTO_ADOPT=1 to track every project you open instead."}
     },
     {
       "@type": "Question",
       "name": "Does Codevira use embeddings or semantic search?",
-      "acceptedAnswer": {"@type": "Answer", "text": "No, not in the default install. Decision search is pure keyword/BM25 ranking via SQLite FTS5 — no vectors, no sentence-transformers, no ChromaDB, nothing to download on first use. A project's memory is about 1 MB, the production install is about 66 MB, and with no model to load, warm tool calls return in about 2 ms."}
+      "acceptedAnswer": {"@type": "Answer", "text": "No, not in the default install. Decision search is pure keyword/BM25 ranking via SQLite FTS5 — no vectors, no sentence-transformers, no ChromaDB, nothing to download on first use. The install is about 80 MB (no model to load), memory is plain text (this repo's own 347-decision log is 444 KB), and warm tool calls typically take a few milliseconds."}
     },
     {
       "@type": "Question",
       "name": "Which AI coding tools does Codevira work with?",
-      "acceptedAnswer": {"@type": "Answer", "text": "Claude Code, Claude Desktop, Cursor, and Google Antigravity via MCP; OpenAI Codex and GitHub Copilot read the generated AGENTS.md natively. One codevira setup configures every tool it detects. As of 4.0, hard enforcement is no longer Claude-Code-only: it blocks the edit before it touches disk in Claude Code and Antigravity (a PreToolUse hook), and the commit in every other editor (an opt-in git pre-commit hook)."}
+      "acceptedAnswer": {"@type": "Answer", "text": "Claude Code, Claude Desktop, Cursor, and Google Antigravity via MCP; OpenAI Codex and GitHub Copilot read the generated AGENTS.md natively. One codevira setup configures every tool it detects. As of 4.0, hard enforcement is no longer Claude-Code-only: it blocks the edit before it touches disk in Claude Code (a PreToolUse hook; Antigravity gets one too, not yet confirmed in a live session), and the commit in every other editor (an opt-in git pre-commit hook)."}
     },
     {
       "@type": "Question",
@@ -88,7 +88,7 @@
     {
       "@type": "Question",
       "name": "Does Codevira work for a team or across machines?",
-      "acceptedAnswer": {"@type": "Answer", "text": "Yes. .codevira/ lives in your repo, so decisions travel with git clone. Records are content-addressed (uid = sha256 of the record), so a decision's supersession chain survives a two-host git merge — no lost locks. codevira export setup carries your cross-project learning (preferences, learned rules) to a new machine, merged rather than overwritten."}
+      "acceptedAnswer": {"@type": "Answer", "text": "Yes. With codevira init --shared, .codevira/ is committed to your repo, so decisions travel with git clone. Records are content-addressed (uid = sha256 of the record), so a decision's supersession chain survives a two-host git merge — no lost locks. codevira export setup carries your cross-project learning (preferences, learned rules) to a new machine, merged rather than overwritten."}
     },
     {
       "@type": "Question",
@@ -446,7 +446,7 @@
       <a class="btn ghost" href="#how">See how it works ↓</a>
     </div>
     <div class="facts reveal">
-      <span class="fact"><span class="fi">📁</span>~1 MB per project</span>
+      <span class="fact"><span class="fi">📁</span>plain-text memory</span>
       <span class="fact"><span class="fi">🔀</span>lives in your repo</span>
       <span class="fact"><span class="fi">💻</span>machine-to-machine transfer</span>
       <span class="fact"><span class="fi">🔒</span>no cloud</span>
@@ -469,8 +469,8 @@
 <div class="strip reveal">
   <div class="inner glass">
     <div class="stat"><b data-count="36">36</b><span>MCP tools</span><small>the sharpened agent surface</small></div>
-    <div class="stat"><b data-count="8">8</b><span>hook policies</span><small>enforcing memory live</small></div>
-    <div class="stat"><b>~2&hairsp;ms</b><span>warm tool call</span><small>never blocks your IDE</small></div>
+    <div class="stat"><b data-count="7">7</b><span>engine policies</span><small>enforcing memory live</small></div>
+    <div class="stat"><b>2–9&hairsp;ms</b><span>median warm tool call</span><small>measured on 4.3.0</small></div>
     <div class="stat"><b data-count="0">0</b><span>cloud dependencies</span><small>your code stays home</small></div>
   </div>
 </div>
@@ -514,7 +514,7 @@
         <div class="num">03 · THE PHILOSOPHY</div>
         <h3>Your memory belongs to you.<br>Not to one IDE. Not to a cloud.</h3>
         <p>Project memory lives in <code>.codevira/</code> — human-readable JSONL,
-        git-tracked, diffable, ~1 MB. Switch IDEs, switch machines, switch AI vendors:
+        diffable, and git-tracked once you opt in with <code>init --shared</code>. Switch IDEs, switch machines, switch AI vendors:
         the memory comes with you. Codevira is built to be a <strong>primitive</strong> the
         whole AI ecosystem can build on, not a feature of one tool.</p>
       </div>
@@ -620,14 +620,14 @@
       <div class="card glass reveal">
         <div class="icon">📡</div>
         <h3>Blast-radius veto</h3>
-        <p>Editing a public signature that 12 files depend on? Codevira shows the callers
+        <p>Editing a public signature that many files depend on? Codevira shows the callers
         and refuses until the change covers them.</p>
       </div>
       <div class="card glass reveal">
         <div class="icon">🧠</div>
         <h3>Working memory</h3>
-        <p>Decay-scored intra-session scratchpad. The agent's train of thought survives
-        context compaction.</p>
+        <p>Decay-scored intra-session scratchpad. The agent's observations and goals are kept on
+        disk, ranked by recency and use.</p>
       </div>
       <div class="card glass reveal">
         <div class="icon">⚙️</div>
@@ -672,7 +672,7 @@
       <div class="card glass reveal">
         <div class="icon">🧩</div>
         <h3>One Codevira for every agent <span class="tag">4.3</span></h3>
-        <p>Twenty agents across four projects and their worktrees share <strong>one</strong>
+        <p>Many agents across several projects and their worktrees share <strong>one</strong>
         local process instead of one each. Every call names its project, so memory never lands
         in the wrong one. <code>codevira daemon install</code>, then
         <code>codevira setup --daemon</code>. Opt-in, fully reversible.</p>
@@ -685,7 +685,7 @@
         re-indexes only that file.</p>
       </div>
     </div>
-    <p class="tabnote reveal" style="text-align:center">The <strong>hard block</strong> now runs two ways. In <strong>Claude Code</strong> (and Antigravity), a <code style="font-family:var(--mono)">PreToolUse</code> hook refuses the edit before it touches disk. In <strong>every other editor</strong> — Cursor, Codex, Copilot — an opt-in git <code style="font-family:var(--mono)">pre-commit</code> hook (<code style="font-family:var(--mono)">codevira engine install-git-hook</code>) runs the same engine at the commit boundary, so the veto is physical there too — because every editor commits with git. Without the git hook, those tools still get the decisions as strong <code style="font-family:var(--mono)">AGENTS.md</code> guidance. Shared <em>memory</em> was always universal; as of <strong>4.0</strong>, hard <em>enforcement</em> is too — at whatever point each tool reaches.</p>
+    <p class="tabnote reveal" style="text-align:center">The <strong>hard block</strong> now runs two ways. In <strong>Claude Code</strong>, a <code style="font-family:var(--mono)">PreToolUse</code> hook refuses the edit before it touches disk (verified); Antigravity gets the same kind of hook, not yet confirmed in a live session. In <strong>every other editor</strong> — Cursor, Codex, Copilot — an opt-in git <code style="font-family:var(--mono)">pre-commit</code> hook (<code style="font-family:var(--mono)">codevira engine install-git-hook</code>) runs the same engine at the commit boundary, so the veto is physical there too — because every editor commits with git. Without the git hook, those tools still get the decisions as strong <code style="font-family:var(--mono)">AGENTS.md</code> guidance. Shared <em>memory</em> was always universal; as of <strong>4.0</strong>, hard <em>enforcement</em> is too — at whatever point each tool reaches.</p>
   </section>
 
   <!-- WORKS WITH -->
@@ -704,7 +704,7 @@
       <div class="ide glass reveal"><span class="chip"><img src="assets/antigravity.png" alt="Antigravity"></span>Antigravity<small>MCP + AGENTS.md</small></div>
       <div class="ide glass reveal"><span class="chip"><img src="assets/mcp.svg" alt="Model Context Protocol"></span>Any MCP client<small>standard protocol</small></div>
     </div>
-    <p class="tabnote reveal" style="text-align:center"><code style="font-family:var(--mono)">codevira setup</code> writes MCP server entries for <strong>Claude Code, Claude Desktop, Cursor and Antigravity</strong>. <strong>Codex</strong> and <strong>Copilot</strong> get the memory the way they already read it — the generated <code style="font-family:var(--mono)">AGENTS.md</code>, no MCP config needed. <strong>Gemini CLI</strong> isn't a setup target; point it at the memory by opting a project's <code style="font-family:var(--mono)">GEMINI.md</code> in via <code style="font-family:var(--mono)">.codevira/config.yaml</code>.</p>
+    <p class="tabnote reveal" style="text-align:center"><code style="font-family:var(--mono)">codevira setup</code> writes MCP server entries for <strong>Claude Code, Claude Desktop, Cursor and Antigravity</strong>. <strong>Codex</strong> and <strong>Copilot</strong> get the memory the way they already read it — the generated <code style="font-family:var(--mono)">AGENTS.md</code>, no MCP config needed (<code style="font-family:var(--mono)">setup --daemon</code> also configures Codex). <strong>Gemini CLI</strong> isn't a setup target; point it at the memory by opting a project's <code style="font-family:var(--mono)">GEMINI.md</code> in via <code style="font-family:var(--mono)">.codevira/config.yaml</code>.</p>
   </section>
 
   <!-- COMPARISON -->
@@ -731,7 +731,6 @@
           <tr><td>Knows your code graph (blast radius)</td><td class="n">✗</td><td class="n">✗</td><td class="n">✗</td><td class="y">✓</td></tr>
           <tr><td>Local-first — code never leaves</td><td class="y">✓</td><td class="y">✓</td><td class="n">✗ their cloud</td><td class="y">✓</td></tr>
           <tr><td>Git-tracked, diffable, reviewable</td><td class="n">✗</td><td class="y">✓</td><td class="n">✗</td><td class="y">✓</td></tr>
-          <tr><td>Learns your preferences from real prompts</td><td class="n">✗</td><td class="n">✗</td><td class="y">partial</td><td class="y">✓</td></tr>
           <tr><td>Price</td><td class="y">—</td><td class="y">free</td><td class="n">subscription</td><td class="y">free · MIT</td></tr>
         </tbody>
       </table>
@@ -744,67 +743,65 @@
     <div class="kicker reveal">Token economics</div>
     <h2 class="reveal">Memory is cheaper than amnesia</h2>
     <p class="lede reveal">Re-explaining your project every session costs real tokens — and real money.
-    Codevira's read surface is summary-first by design: one ~500-token call replaces the
-    catch-up conversation entirely.</p>
+    Codevira's read surface is summary-first by design: one call that targets ~500 tokens
+    replaces the catch-up conversation.</p>
 
     <div class="grid" style="margin-top:44px">
       <div class="card glass reveal">
         <h3>“Catch me up on this project”</h3>
         <p style="margin-bottom:18px">New session, returning agent.</p>
         <div class="tok">
-          <div class="tokrow"><span>without</span><div class="tokbar"><i class="bad" style="--w:100%"></i></div><b>~20,000 tk</b></div>
-          <div class="toklabel">re-paste architecture · re-read files · re-justify choices</div>
-          <div class="tokrow"><span>with</span><div class="tokbar"><i class="good" style="--w:2.5%"></i></div><b>~500 tk</b></div>
+          <div class="toklabel">without: re-paste architecture · re-read files · re-justify choices</div>
+          <div class="tokrow"><span>with</span><div class="tokbar"><i class="good" style="--w:100%"></i></div><b>~500 tk target</b></div>
           <div class="toklabel">one <code>get_session_context()</code> call</div>
         </div>
-        <div class="toksave">~97% less</div>
+        <div class="toksave">one call</div>
       </div>
       <div class="card glass reveal">
         <h3>“What did we decide about auth?”</h3>
         <p style="margin-bottom:18px">Mid-session architecture question.</p>
         <div class="tok">
-          <div class="tokrow"><span>without</span><div class="tokbar"><i class="bad" style="--w:100%"></i></div><b>~8,000 tk</b></div>
-          <div class="toklabel">grep, open 5 files, reconstruct intent — often wrong</div>
-          <div class="tokrow"><span>with</span><div class="tokbar"><i class="good" style="--w:3%"></i></div><b>~250 tk</b></div>
-          <div class="toklabel">one <code>search_decisions("auth")</code> call — with the original why</div>
+          <div class="toklabel">without: grep, open several files, reconstruct intent — often wrong</div>
+          <div class="tokrow"><span>with</span><div class="tokbar"><i class="good" style="--w:100%"></i></div><b>compact rows</b></div>
+          <div class="toklabel">one <code>search_decisions("auth")</code> call, then <code>expand(ids)</code> for the original why</div>
         </div>
-        <div class="toksave">~97% less</div>
+        <div class="toksave">summary first</div>
       </div>
       <div class="card glass reveal">
         <h3>A regression ships</h3>
         <p style="margin-bottom:18px">The expensive one nobody budgets for.</p>
         <div class="tok">
-          <div class="tokrow"><span>without</span><div class="tokbar"><i class="bad" style="--w:100%"></i></div><b>~60,000 tk</b></div>
-          <div class="toklabel">bug report · debugging session · re-fix · re-review</div>
-          <div class="tokrow"><span>with</span><div class="tokbar"><i class="good" style="--w:1%"></i></div><b>~0 tk</b></div>
+          <div class="toklabel">without: bug report · debugging session · re-fix · re-review</div>
+          <div class="tokrow"><span>with</span><div class="tokbar"><i class="good" style="--w:1%"></i></div><b>vetoed</b></div>
           <div class="toklabel">edit vetoed at the hook — before the file changed</div>
         </div>
         <div class="toksave">prevented</div>
       </div>
     </div>
-    <p class="tabnote reveal" style="text-align:center">Illustrative sessions from codevira's own development. The injection side is
-    just as frugal: ≤3 relevant decisions per prompt, 0 tokens when off-topic, ~30 tokens for your style profile.</p>
+    <p class="tabnote reveal" style="text-align:center">The injection side is capped: at most 3 relevant decisions per prompt
+    (and 600 tokens, by default), and nothing when the prompt is off-topic. The tool-list payload
+    shrinks about 60% with <code style="font-family:var(--mono)">CODEVIRA_TOOL_PROFILE=lean</code> (measured on 4.3.0).</p>
   </section>
 
   <!-- MIGRATION -->
   <section id="migrate">
     <div class="kicker reveal">Machine to machine</div>
     <h2 class="reveal">Your memory moves with you</h2>
-    <p class="lede reveal">New laptop? Two commands. Project memory already travels with
-    <code>git clone</code> — the transfer archive brings your cross-project learning
-    (preferences, learned rules) on top.</p>
+    <p class="lede reveal">New laptop? Two commands. <code>codevira export setup</code> bundles the project's
+    <code>.codevira/</code> memory and your cross-project learning (preferences, learned rules); with
+    <code>init --shared</code> the project memory also travels with <code>git clone</code>.</p>
 
     <div class="howit reveal" style="margin-top:44px;grid-template-columns:1fr 330px">
       <div class="howterm" style="min-height:0">
         <div class="tbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="title">old machine → new machine</span></div>
         <pre><span class="cm"># old machine — one archive with everything</span>
 <span class="pr">$</span> codevira export setup
-<span class="ok">✓</span> codevira-setup.tar.gz
+<span class="ok">✓</span> codevira-setup-&lt;timestamp&gt;.tar.gz
   <span class="dd">project memory (.codevira/) + global learning</span>
 
 <span class="cm"># new machine</span>
 <span class="pr">$</span> pipx install codevira
-<span class="pr">$</span> codevira import codevira-setup.tar.gz
+<span class="pr">$</span> codevira import codevira-setup-&lt;timestamp&gt;.tar.gz
 <span class="ok">✓</span> project memory restored
 <span class="ok">✓</span> global learning <span class="yy">merged</span> <span class="dd">— never overwrites what's already there</span>
 <span class="pr">$</span> codevira init   <span class="cm"># re-register IDEs, rebuild caches</span></pre>
@@ -812,11 +809,11 @@
       <div class="steps">
         <div class="step active" style="cursor:default">
           <b><span class="n"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span> Moves with git</b>
-          <span>Decisions, sessions, skills — already in your repo. Clone and they're there.</span>
+          <span>With <code>init --shared</code>, decisions, sessions and skills are committed with your repo. Clone and they're there.</span>
         </div>
         <div class="step active" style="cursor:default">
           <b><span class="n"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span> Moves in the archive</b>
-          <span>Cross-project learning: your preferences and learned rules, merged — not overwritten — into the new machine.</span>
+          <span>The project's <code>.codevira/</code> plus cross-project learning (preferences and learned rules), merged — not overwritten — into the new machine.</span>
         </div>
         <div class="step active" style="cursor:default">
           <b><span class="n"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></span> Rebuilt fresh</b>
@@ -847,30 +844,37 @@
 <span class="cm"># installs Claude Code lifecycle hooks, generates AGENTS.md</span>
 <span class="pr">$</span> codevira setup
 
-<span class="ok">✓</span> Claude Code    MCP config + 5 lifecycle hooks
-<span class="ok">✓</span> Cursor         MCP config + AGENTS.md
-<span class="ok">✓</span> Gemini CLI     MCP config + AGENTS.md</pre></div>
+<span class="ok">✓</span> Claude Code    MCP entry + 5 lifecycle hooks
+<span class="ok">✓</span> Cursor         MCP entry
+<span class="ok">✓</span> Antigravity    MCP entry + PreToolUse hook
+<span class="ok">✓</span> AGENTS.md      decision block regenerated</pre></div>
         <p class="tabnote">Fully reversible: <code style="font-family:var(--mono)">codevira uninstall</code> removes every system write.</p>
       </div>
       <div class="tabpane" id="p-claude">
-        <div class="codecard"><pre><span class="cm">// ~/.claude.json  — one user-scope entry (v3.7.0 default)</span>
+        <div class="codecard"><pre><span class="cm">// ~/.claude.json  — one entry per project, pinned to its folder</span>
 {
-  <span class="bb">"mcpServers"</span>: {
-    <span class="bb">"codevira"</span>: {
-      <span class="bb">"command"</span>: <span class="yy">"/path/to/codevira-python"</span>,
-      <span class="bb">"args"</span>: [<span class="yy">"-m"</span>, <span class="yy">"mcp_server"</span>]
+  <span class="bb">"projects"</span>: {
+    <span class="bb">"/path/to/my-project"</span>: {
+      <span class="bb">"mcpServers"</span>: {
+        <span class="bb">"codevira-my-project"</span>: {
+          <span class="bb">"type"</span>: <span class="yy">"stdio"</span>,
+          <span class="bb">"command"</span>: <span class="yy">"/path/to/codevira"</span>,
+          <span class="bb">"args"</span>: [<span class="yy">"--project-dir"</span>, <span class="yy">"/path/to/my-project"</span>]
+        }
+      }
     }
   }
 }</pre></div>
-        <p class="tabnote">One registration for every project — the server resolves the active project from your editor's workspace roots at runtime. Claude Code also gets lifecycle hooks (PreToolUse / PostToolUse / UserPromptSubmit / Stop / SessionStart) — that's where enforcement lives.</p>
+        <p class="tabnote">One entry per project, pinned with <code style="font-family:var(--mono)">--project-dir</code> — a project-less entry out-ranks scoped ones and can bind a session to the wrong project, so setup removes it. Claude Code also gets lifecycle hooks (SessionStart / UserPromptSubmit / PreToolUse / PostToolUse / Stop) — that's where enforcement lives.</p>
       </div>
       <div class="tabpane" id="p-cursor">
-        <div class="codecard"><pre><span class="cm">// ~/.cursor/mcp.json  — one user-scope entry (v3.7.0 default)</span>
+        <div class="codecard"><pre><span class="cm">// ~/.cursor/mcp.json  — one user-level entry for every project</span>
 {
   <span class="bb">"mcpServers"</span>: {
     <span class="bb">"codevira"</span>: {
-      <span class="bb">"command"</span>: <span class="yy">"/path/to/codevira-python"</span>,
-      <span class="bb">"args"</span>: [<span class="yy">"-m"</span>, <span class="yy">"mcp_server"</span>]
+      <span class="bb">"command"</span>: <span class="yy">"/path/to/codevira"</span>,
+      <span class="bb">"args"</span>: [],
+      <span class="bb">"env"</span>: { <span class="bb">"CODEVIRA_IDE"</span>: <span class="yy">"cursor"</span> }
     }
   }
 }</pre></div>
@@ -883,12 +887,12 @@
 <span class="vv">from</span> mcp <span class="vv">import</span> ClientSession, StdioServerParameters
 <span class="vv">from</span> mcp.client.stdio <span class="vv">import</span> stdio_client
 
-params = StdioServerParameters(command=<span class="yy">"codevira-python"</span>, args=[<span class="yy">"-m"</span>, <span class="yy">"mcp_server"</span>])
+params = StdioServerParameters(command=<span class="yy">"codevira"</span>, args=[<span class="yy">"--project-dir"</span>, <span class="yy">"/path/to/project"</span>])
 <span class="vv">async with</span> stdio_client(params) <span class="vv">as</span> (r, w):
     <span class="vv">async with</span> ClientSession(r, w) <span class="vv">as</span> s:
         <span class="vv">await</span> s.initialize()
         ctx = <span class="vv">await</span> s.call_tool(<span class="yy">"get_session_context"</span>, {})</pre></div>
-        <p class="tabnote">36 tools: decisions, roadmap, code graph, working memory, skills, provenance. TypeScript, Go, Rust, Java MCP SDKs all work the same way.</p>
+        <p class="tabnote">36 tools: decisions, roadmap, code graph, working memory, skills, provenance. Any MCP SDK works the same way.</p>
       </div>
       <div class="tabpane" id="p-data">
         <div class="codecard"><pre><span class="cm"># No SDK at all? The memory is just files in your repo.</span>
@@ -898,7 +902,7 @@ params = StdioServerParameters(command=<span class="yy">"codevira-python"</span>
 
 <span class="cm"># Every language that can read a file can read codevira memory.</span>
 <span class="cm"># That's the point.</span></pre></div>
-        <p class="tabnote">Git-tracked, human-readable, vendor-neutral. Your memory survives every tool you'll ever switch to.</p>
+        <p class="tabnote">Human-readable, vendor-neutral, git-tracked with <code style="font-family:var(--mono)">init --shared</code>. Your memory survives every tool you'll ever switch to.</p>
       </div>
     </div>
 
@@ -908,7 +912,7 @@ params = StdioServerParameters(command=<span class="yy">"codevira-python"</span>
         <tbody>
           <tr><td>Decision capture, search &amp; enforcement</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
           <tr><td>Cross-IDE memory via AGENTS.md</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
-          <tr><td>Roadmap, sessions, skills, preferences</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
+          <tr><td>Roadmap, sessions, skills</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
           <tr><td>Code graph + blast-radius analysis</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="n">reads file</td></tr>
           <tr><td>Symbol-level <code>query_graph</code></td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="n">reads file</td></tr>
         </tbody>
@@ -932,15 +936,15 @@ params = StdioServerParameters(command=<span class="yy">"codevira-python"</span>
       </details>
       <details>
         <summary style="cursor:pointer;padding:16px 0;font-weight:600;border-top:1px solid var(--glass-edge)">Do I need to run <code style="font-family:var(--mono)">codevira init</code> for every project?</summary>
-        <p style="padding:0 0 16px;color:var(--dim)">Yes — as of v3.7.0, <code style="font-family:var(--mono)">codevira init</code> is the explicit opt-in. Codevira tracks only the projects you initialize; a project you merely open stays inert (its tools return a "run codevira init" hint and nothing is written), so <code style="font-family:var(--mono)">~/.codevira/projects/</code> never fills with projects you never chose. You register the MCP server once, not per project. Set <code style="font-family:var(--mono)">CODEVIRA_AUTO_ADOPT=1</code> to track every project you open instead.</p>
+        <p style="padding:0 0 16px;color:var(--dim)">Yes — as of v3.7.0, <code style="font-family:var(--mono)">codevira init</code> is the explicit opt-in. Codevira tracks only the projects you initialize; a project you merely open stays inert (its tools return a "run codevira init" hint and nothing is written), so <code style="font-family:var(--mono)">~/.codevira/projects/</code> never fills with projects you never chose. Cursor's single entry covers every project; Claude Code and Antigravity get one entry per project. Set <code style="font-family:var(--mono)">CODEVIRA_AUTO_ADOPT=1</code> to track every project you open instead.</p>
       </details>
       <details>
         <summary style="cursor:pointer;padding:16px 0;font-weight:600;border-top:1px solid var(--glass-edge)">Does Codevira use embeddings or semantic search?</summary>
-        <p style="padding:0 0 16px;color:var(--dim)">No, not in the default install. Decision search is pure keyword/BM25 ranking via SQLite FTS5 — no vectors, no sentence-transformers, no ChromaDB, nothing to download on first use. That's why a project's memory is ~1&nbsp;MB, the production install is ~66&nbsp;MB, and — with no model to load — warm tool calls return in ~2&nbsp;ms.</p>
+        <p style="padding:0 0 16px;color:var(--dim)">No, not in the default install. Decision search is pure keyword/BM25 ranking via SQLite FTS5 — no vectors, no sentence-transformers, no ChromaDB, nothing to download on first use. That's why the install is ~80&nbsp;MB, memory is plain text (this repo's own 347-decision log is 444&nbsp;KB), and — with no model to load — warm tool calls typically take a few milliseconds.</p>
       </details>
       <details>
         <summary style="cursor:pointer;padding:16px 0;font-weight:600;border-top:1px solid var(--glass-edge)">Which AI coding tools does it work with?</summary>
-        <p style="padding:0 0 16px;color:var(--dim)">Claude Code, Claude Desktop, Cursor, and Google Antigravity via MCP; OpenAI Codex and GitHub Copilot read the generated <code style="font-family:var(--mono)">AGENTS.md</code> natively. One <code style="font-family:var(--mono)">codevira setup</code> configures every tool it detects. As of 4.0, hard enforcement is no longer Claude-Code-only: it blocks the edit before it touches disk in Claude Code and Antigravity (a <code style="font-family:var(--mono)">PreToolUse</code> hook), and the commit in every other editor (an opt-in git <code style="font-family:var(--mono)">pre-commit</code> hook).</p>
+        <p style="padding:0 0 16px;color:var(--dim)">Claude Code, Claude Desktop, Cursor, and Google Antigravity via MCP; OpenAI Codex and GitHub Copilot read the generated <code style="font-family:var(--mono)">AGENTS.md</code> natively. One <code style="font-family:var(--mono)">codevira setup</code> configures every tool it detects. As of 4.0, hard enforcement is no longer Claude-Code-only: it blocks the edit before it touches disk in Claude Code (a <code style="font-family:var(--mono)">PreToolUse</code> hook; Antigravity gets one too, not yet confirmed in a live session), and the commit in every other editor (an opt-in git <code style="font-family:var(--mono)">pre-commit</code> hook).</p>
       </details>
       <details>
         <summary style="cursor:pointer;padding:16px 0;font-weight:600;border-top:1px solid var(--glass-edge)">How does it block edits in editors other than Claude Code?</summary>
@@ -948,7 +952,7 @@ params = StdioServerParameters(command=<span class="yy">"codevira-python"</span>
       </details>
       <details>
         <summary style="cursor:pointer;padding:16px 0;font-weight:600;border-top:1px solid var(--glass-edge)">Does it work for a team, or across my machines?</summary>
-        <p style="padding:0 0 16px;color:var(--dim)">Yes. <code style="font-family:var(--mono)">.codevira/</code> lives in your repo, so decisions travel with <code style="font-family:var(--mono)">git clone</code>. Records are content-addressed (uid = sha256 of the record), so a decision's supersession chain survives a two-host git merge — no lost locks, no dangling history. <code style="font-family:var(--mono)">codevira export setup</code> carries your cross-project learning (preferences, learned rules) to a new machine, merged rather than overwritten.</p>
+        <p style="padding:0 0 16px;color:var(--dim)">Yes. With <code style="font-family:var(--mono)">codevira init --shared</code>, <code style="font-family:var(--mono)">.codevira/</code> is committed to your repo, so decisions travel with <code style="font-family:var(--mono)">git clone</code>. Records are content-addressed (uid = sha256 of the record), so a decision's supersession chain survives a two-host git merge — no lost locks, no dangling history. <code style="font-family:var(--mono)">codevira export setup</code> carries your cross-project learning (preferences, learned rules) to a new machine, merged rather than overwritten.</p>
       </details>
       <details>
         <summary style="cursor:pointer;padding:16px 0;font-weight:600;border-top:1px solid var(--glass-edge)">How much does it cost?</summary>
@@ -1019,11 +1023,10 @@ params = StdioServerParameters(command=<span class="yy">"codevira-python"</span>
       ['bb','◆ get_session_context'],
       ['gg','✓ current focus: auth hardening (phase 4)'],
       ['gg','✓ recent: #D000412 bcrypt for passwords 🔒'],
-      ['gg','✓ style: keep answers short'],
       ['',''],
       ['dd','same repo, different IDE — same memory.'],
     ]},
-    {title:"any agent — 3 months later", lines:[
+    {title:"claude code — 3 months later", lines:[
       ['dd','AI attempts: Edit auth.py — "simplify" back to md5'],
       ['',''],
       ['rr','🔒 Decision-lock veto on auth.py'],

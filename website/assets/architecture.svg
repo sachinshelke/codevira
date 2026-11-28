@@ -2,7 +2,7 @@
      preserveAspectRatio="xMidYMid meet" role="img"
      aria-label="Codevira architecture: entry points, the codevira binary, the two in-repo stores, and the global home">
   <title>Codevira architecture — where things run and where data lives</title>
-  <desc>A tall light sheet in four grouped bands. Band one, ENTRY POINTS, holds five cards: Claude Code, Claude Desktop, Cursor drawn with a dashed blue border because its entry is not --project-dir pinned, Antigravity, and a greyed-out Codex and Copilot card that gets no server at all. A separate GIT card sits to its right. Blue lines carry stdio MCP down into band two; a single amber bus gathers the hook invocations. Band two, ONE BINARY, is anchored by a blue-to-violet gradient card for the MCP server, beside the engine card (7 policies, 5 event types) and a CLI and indexer card, with a note that codevira serve is a separate opt-in process. Slate lines then fan down into band three. On the left, IN THE REPO stacks the .codevira canonical memory card, its per-machine or shared caveat, the .codevira-cache card and the generated AGENTS.md and .gitattributes card. On the right, GLOBAL HOME lists global.db, device_id and update_check.json, and projects slash slug. Between them a dashed violet hexagon, get_data_dir(), points left to in-repo and right to centralized. A legend names the four arrow kinds and a footnote rail carries the caveats.</desc>
+  <desc>A tall light sheet in four grouped bands. Band one, ENTRY POINTS, holds five cards: Claude Code, Claude Desktop, Cursor drawn with a dashed blue border because its entry is not --project-dir pinned, Antigravity, and a greyed-out Codex and Copilot card: Codex connects through the shared daemon, Copilot reads only AGENTS.md. A separate GIT card sits to its right. Blue lines carry stdio MCP down into band two; a single amber bus gathers the hook invocations. Band two, ONE BINARY, is anchored by a blue-to-violet gradient card for the MCP server, beside the engine card (7 policies, 5 event types) and a CLI and indexer card, with a note that the opt-in codevira daemon is one shared HTTP process on 127.0.0.1 in which every call names its project. Slate lines then fan down into band three. On the left, IN THE REPO stacks the .codevira canonical memory card, its per-machine or shared caveat, the .codevira-cache card and the generated AGENTS.md and .gitattributes card. On the right, GLOBAL HOME lists global.db, device_id and update_check.json, and projects slash slug. Between them a dashed violet hexagon, get_data_dir(), points left to in-repo and right to centralized. A legend names the four arrow kinds and a footnote rail carries the caveats.</desc>
 
   <defs>
     <linearGradient id="focal" x1="0" y1="0" x2="1" y2="1">
@@ -52,7 +52,7 @@
   <!-- ================= BAND A : ENTRY POINTS ================= -->
   <rect x="24" y="76" width="694" height="132" rx="14" fill="#ecf0f6" stroke="#dfe4ec" stroke-width="1"/>
   <text class="eyebrow" x="40" y="100">ENTRY POINTS</text>
-  <text class="cap" x="142" y="100">setup configures exactly these four MCP clients.</text>
+  <text class="cap" x="142" y="100">setup configures these clients · optional: one shared daemon serves all of them</text>
 
   <!-- A1 Claude Code -->
   <rect x="38" y="108" width="106" height="86" rx="11" fill="#ffffff" stroke="#dfe4ec" stroke-width="1" filter="url(#sh)"/>
@@ -103,8 +103,8 @@
     <path d="M5 12.5 H11"/>
   </g>
   <text class="ct" x="584" y="152" style="fill:#4a545f">Codex · Copilot</text>
-  <text class="cs" x="584" y="170">no MCP, no hooks</text>
-  <text class="cs" x="584" y="185">AGENTS.md only</text>
+  <text class="cs" x="584" y="170">Codex: via daemon</text>
+  <text class="cs" x="584" y="185">Copilot: AGENTS.md</text>
 
   <!-- ================= GIT ================= -->
   <rect x="730" y="76" width="146" height="132" rx="14" fill="#ecf0f6" stroke="#dfe4ec" stroke-width="1"/>
@@ -175,10 +175,10 @@
     <path d="M4.5 4.5 H5.5"/>
     <path d="M4.5 13.5 H5.5"/>
   </g>
-  <text class="ct" x="86" y="356" style="fill:#ffffff">MCP server (stdio)</text>
+  <text class="ct" x="86" y="356" style="fill:#ffffff">MCP server (stdio or shared daemon)</text>
   <text class="m" x="58" y="380" style="fill:#ffffff">codevira --project-dir &lt;repo&gt;</text>
   <text class="m" x="58" y="399" style="fill:#ffffff">36 tools advertised (37 defined)</text>
-  <text class="m" x="58" y="418" style="fill:#ffffff">one server process per project</text>
+  <text class="m" x="58" y="418" style="fill:#ffffff">one per session, or one daemon for all</text>
 
   <!-- B2 engine -->
   <rect x="516" y="326" width="344" height="104" rx="13" fill="#ffffff" stroke="#dfe4ec" stroke-width="1" filter="url(#sh)"/>
@@ -204,8 +204,8 @@
 
   <!-- B4 serve note -->
   <rect x="404" y="452" width="3" height="56" rx="1.5" fill="#a9b3c2"/>
-  <text class="cap" x="418" y="478"><tspan class="m">codevira serve</tspan> (HTTP/Starlette): a separate opt-in</text>
-  <text class="cap" x="418" y="496">process, not the daily path.</text>
+  <text class="cap" x="418" y="478"><tspan class="m">codevira daemon</tspan>: one HTTP process on 127.0.0.1;</text>
+  <text class="cap" x="418" y="496">every call names its project. Opt-in.</text>
   <text class="m" x="860" y="522" text-anchor="end" style="fill:#5b6472">codevira · one pipx venv · ~/.local/bin/codevira</text>
 
   <!-- ================= B -> C/D WIRING : file read / write ================= -->
@@ -300,7 +300,7 @@
   </g>
   <text class="ct" x="578" y="822">device_id · update_check.json</text>
   <text class="m" x="550" y="846" style="fill:#4c2d8f">logs/crashes.log · snapshots/&lt;slug&gt;/</text>
-  <text class="m" x="550" y="864" style="fill:#4c2d8f">run/&lt;pid&gt;.json</text>
+  <text class="m" x="550" y="864" style="fill:#4c2d8f">run/&lt;pid&gt;.json · daemon/token · daemon.json</text>
 
   <rect x="532" y="902" width="328" height="92" rx="13" fill="#ffffff" stroke="#dfe4ec" stroke-width="1" filter="url(#sh)"/>
   <g class="ico" stroke="#5a5fe0" transform="translate(550,916)">
@@ -308,7 +308,7 @@
   </g>
   <text class="ct" x="578" y="930">projects/&lt;slug&gt;/</text>
   <text class="m" x="550" y="954" style="fill:#4c2d8f">config.yaml · metadata.json · roadmap.yaml</text>
-  <text class="m" x="550" y="972" style="fill:#4c2d8f">graph/graph.db · graph/fixes.db · codeindex/</text>
+  <text class="m" x="550" y="972" style="fill:#4c2d8f">graph/ · worktrees/&lt;wt&gt;/graph/ · codeindex/</text>
 
   <!-- ================= get_data_dir() switch ================= -->
   <path d="M398 900 L408 860 L504 860 L514 900 L504 940 L408 940 Z"
@@ -340,7 +340,7 @@
     <path d="M513 1209 H541" stroke="#6b7683" stroke-width="1.6"/>
     <path d="M665 1209 H693" stroke="#5a5fe0" stroke-width="1.5" stroke-dasharray="6 4"/>
   </g>
-  <text class="lbl" x="80" y="1213">MCP protocol (stdio JSON-RPC)</text>
+  <text class="lbl" x="80" y="1213">MCP protocol (stdio or HTTP)</text>
   <text class="lbl" x="298" y="1213">hook invocation (&#8594; codevira engine)</text>
   <text class="lbl" x="549" y="1213">file read / write</text>
   <text class="lbl" x="701" y="1213">resolved by get_data_dir()</text>
@@ -348,7 +348,7 @@
   <!-- ================= FOOTNOTE RAIL ================= -->
   <text class="eyebrow" x="24" y="1262">NOTES</text>
   <text class="fn" x="24" y="1282">Dashed blue = the Cursor exception: its entry is bare (args: []), unpinned, and is not written by register-all.</text>
-  <text class="fn" x="24" y="1298">Codex/Copilot get no server — their whole integration is the generated AGENTS.md. codevira serve requires the [http] extra.</text>
-  <text class="fn" x="24" y="1314">.codevira/ redirects to the main worktree; .codevira-cache/ does not. git pre-commit enforcement is file-level — it sets no proposed_diff.</text>
-  <text class="fn" x="24" y="1330">Claude Code's 5 hooks: SessionStart · UserPromptSubmit · PreToolUse · PostToolUse · Stop.</text>
+  <text class="fn" x="24" y="1298">Codex gets an MCP entry with setup --daemon; Copilot reads the generated AGENTS.md. The daemon needs no extra install.</text>
+  <text class="fn" x="24" y="1314">A git worktree is never a project: memory goes to the main checkout, caches to projects/&lt;main&gt;/worktrees/.</text>
+  <text class="fn" x="24" y="1330">Claude Code's 5 hooks: SessionStart · UserPromptSubmit · PreToolUse · PostToolUse · Stop. git pre-commit enforcement is file-level.</text>
 </svg>

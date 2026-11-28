@@ -225,10 +225,24 @@ from them for every IDE to read, and Claude Code lifecycle hooks — plus the op
 `pre-commit` hook — enforce the ones you locked.
 
 <p align="center">
+  <picture>
+    <source srcset="https://raw.githubusercontent.com/sachinshelke/codevira/main/website/assets/architecture-animated.webp" type="image/webp">
+    <img src="https://raw.githubusercontent.com/sachinshelke/codevira/main/website/assets/architecture-animated.png" alt="Animated architecture of Codevira: six AI tools (Claude Code, Cursor, Codex, Antigravity, Claude Desktop and a worktree agent) connect over MCP, hooks and git pre-commit to one codevira process with four parts: a router that binds every call to its project, 36 MCP tools, an enforcement engine with 7 policies, and an incremental code graph. Below sit each project's in-repo .codevira/ memory and the per-machine ~/.codevira home. It plays four scenes: a worktree agent records a decision into its main project's memory; a locked decision blocks an edit; saving a file re-indexes only that file; a call that names no project is refused." width="100%">
+  </picture>
+</p>
+
+<details>
+<summary><strong>Detailed static architecture: every file, hook and data location</strong></summary>
+
+<br>
+
+<p align="center">
   <img src="https://raw.githubusercontent.com/sachinshelke/codevira/main/website/assets/architecture.png"
        alt="Codevira architecture: AI tools connect over MCP, one process per session or one shared daemon; canonical decision memory lives in the repo under .codevira/, a per-machine cache in .codevira-cache/, and cross-project state in ~/.codevira/"
        width="100%">
 </p>
+
+</details>
 
 <details>
 <summary><strong>Full file layout and hook flow</strong></summary>
@@ -516,12 +530,6 @@ By default each AI tool starts its own codevira process for each project. With
 many agents, worktrees and projects open at once that adds up. Switch to one
 shared local process instead:
 
-<p align="center">
-  <picture>
-    <source srcset="https://raw.githubusercontent.com/sachinshelke/codevira/main/website/assets/daemon-routing.webp" type="image/webp">
-    <img src="https://raw.githubusercontent.com/sachinshelke/codevira/main/website/assets/daemon-routing.png" alt="Animated diagram: five AI agents (Claude Code, Cursor, Codex, Antigravity and a Claude Code agent in a worktree) send calls to one codevira daemon on 127.0.0.1:7117. Each call carries its project, so it lands in that project's memory (billing-api, web-app or mobile); a call that names no project is refused and nothing is written." width="100%">
-  </picture>
-</p>
 
 ```bash
 codevira daemon install     # macOS: start at login, restart on crash

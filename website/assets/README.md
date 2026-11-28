@@ -17,12 +17,12 @@ Two kinds of SVG live here and they are **not** interchangeable.
 
 | scene | rendered | embedded in |
 |---|---|---|
-| `routing` | `daemon-routing.webp` (animated) + `daemon-routing.png` (still) | README, `index.html` "New in 4.3", `readme.html`, `docs.html` |
+| `architecture` | `architecture-animated.webp` (animated, 4 scenes) + `architecture-animated.png` (still) | README and `readme.html` architecture section, `index.html` "New in 4.3", `docs.html` |
 | `worktrees` | `worktrees.webp` (animated) + `worktrees.png` (still) | README, `index.html`, `readme.html` |
 
 Every frame is a pure function of time in the HTML (open it with
-`?scene=routing` for a live preview). `python3 scripts/render_animated_diagrams.py`
-captures 10 fps at 1.25× (1125 px wide, under the 500 KB pre-commit limit) with headless Chrome and writes a looping WebP plus a
+`?scene=architecture` for a live preview). `python3 scripts/render_animated_diagrams.py`
+captures 12 fps at 1.25× (1125 px wide, under the 500 KB pre-commit limit) with headless Chrome and writes a looping WebP plus a
 palette-quantised still PNG; it needs Chrome and Pillow with WebP support, nothing
 in `pyproject.toml`. Pages embed them with `<picture>`: browsers and GitHub show
 the animation, PyPI (which may not show WebP) gets the PNG.

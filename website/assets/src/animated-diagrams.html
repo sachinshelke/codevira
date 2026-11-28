@@ -1,8 +1,8 @@
 <!doctype html>
 <!--
-  Source for the animated diagrams (daemon-routing.webp, worktrees.webp).
+  Source for the animated diagrams (architecture-animated.webp, worktrees.webp).
   Every frame is a pure function of time t, so a frame can be rendered exactly:
-    animated-diagrams.html?scene=routing            live preview (loops)
+    animated-diagrams.html?scene=architecture       live preview (loops)
     animated-diagrams.html?scene=routing&t0=0&n=10&dt=0.0667
         -> n frames stacked vertically, starting at t0, dt apart (for capture)
   scripts/render_animated_diagrams.py captures frames with headless Chrome and
@@ -211,11 +211,152 @@ function scene2(t){
 }
 function lock(x,y,c){return `<g transform="translate(${x},${y})"><rect x="0" y="9" width="16" height="12" rx="3" fill="${c}"/><path d="M3.5 9 V6 a4.5 4.5 0 0 1 9 0 V9" fill="none" stroke="${c}" stroke-width="2"/></g>`;}
 
-const SCENES={routing:scene1,worktrees:scene2};
+/* ───────────── Scene 3: the full architecture, four stories ───────────── */
+const H3 = 780, L3 = 16;
+const TOOLS=[
+  {n:'Claude Code',s:'billing-api',c:C.A,L:'C'},
+  {n:'Cursor',s:'web-app',c:C.B,L:'Cu'},
+  {n:'Codex',s:'billing-api',c:C.A,L:'Cx'},
+  {n:'Antigravity',s:'mobile',c:C.Cc,L:'Ag'},
+  {n:'Claude Desktop',s:'no project',c:C.faint,L:'CD'},
+  {n:'Claude Code',s:'worktree agent-2',c:C.A,L:'C'},
+];
+const TX=i=>24+i*144, TW=132, TY=90, TH=64, TCX=i=>TX(i)+TW/2;
+const BUS1=188, CORE={x:24,y:214,w:852,h:264}, TILEY=284, TILEH=136;
+const TILEX=k=>40+k*208, TILEW=196, TILECX=k=>TILEX(k)+TILEW/2;
+const BUS2=492, SY=506, SH=184;
+const SX=[24,232,440,648], SW=[196,196,196,228];
+const STAGE=4;
+const WIRE='#cfd6e2';
+function along(pts,u){let L=0;const seg=[];for(let i=1;i<pts.length;i++){const d=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);seg.push(d);L+=d;}
+  let r=clamp(u)*L;for(let i=0;i<seg.length;i++){if(r<=seg[i]||i===seg.length-1){const v=seg[i]?r/seg[i]:0;return[lerp(pts[i][0],pts[i+1][0],v),lerp(pts[i][1],pts[i+1][1],v)];}r-=seg[i];}}
+function poly(pts,col,sw,op){return `<polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" opacity="${op}"/>`;}
+function ring(x,y,w,h,col,f,r=12){return f>0?`<rect x="${x-2}" y="${y-2}" width="${w+4}" height="${h+4}" rx="${r+2}" fill="none" stroke="${col}" stroke-width="2.5" opacity="${f}"/>`:'';}
+const arch={
+  s1:[[TCX(5),TY+TH],[TCX(5),BUS1],[TILECX(0),BUS1],[TILECX(0),CORE.y]],
+  s2:[[TCX(1),TY+TH],[TCX(1),BUS1],[TILECX(2),BUS1],[TILECX(2),CORE.y]],
+  s3:[[TCX(3),TY+TH],[TCX(3),BUS1],[TILECX(3),BUS1],[TILECX(3),CORE.y]],
+  s4:[[TCX(4),TY+TH],[TCX(4),BUS1],[TILECX(0),BUS1],[TILECX(0),CORE.y]],
+};
+const CAPS=[
+  ['A worktree agent records a decision','it lands in billing-api’s memory: worktrees share their main checkout'],
+  ['Cursor edits code a locked decision protects','the enforcement engine blocks the edit before it reaches disk'],
+  ['A file is saved','only that file is re-parsed and the graph updated in one transaction'],
+  ['A call names no project','refused before any tool runs: nothing is read or written'],
+];
+function scene3(t){
+  t=((t%L3)+L3)%L3;
+  const k=Math.floor(t/STAGE), tau=t-k*STAGE;
+  const S=(n,a,b)=>k===n&&tau>=a&&tau<=b;
+  let g=header('How Codevira works','Every AI tool, one local process, one memory per project, four things it does on every call.');
+  // ── static wiring ──
+  for(let i=0;i<6;i++)g+=poly([[TCX(i),TY+TH],[TCX(i),BUS1]],WIRE,1.5,1);
+  g+=poly([[TCX(0),BUS1],[TCX(5),BUS1]],WIRE,1.5,1);
+  for(let j=0;j<4;j++)g+=poly([[TILECX(j),BUS1],[TILECX(j),CORE.y]],WIRE,1.5,1);
+  for(let j=0;j<4;j++){const cx=SX[j]+SW[j]/2;g+=poly([[cx,BUS2],[cx,SY]],WIRE,1.5,1);}
+  g+=poly([[SX[0]+SW[0]/2,BUS2],[SX[3]+SW[3]/2,BUS2]],WIRE,1.5,1);
+  g+=poly([[450,CORE.y+CORE.h],[450,BUS2]],WIRE,1.5,1);
+  g+=text(450,BUS1-6,'MCP over HTTP · lifecycle hooks · git pre-commit',{size:10,fill:C.faint,anchor:'middle'}).replace('<text','<text paint-order="stroke" stroke="'+C.ground+'" stroke-width="6"');
+  // ── active paths ──
+  const act=(pts,col,s0,s1)=>{if(k===s0&&tau>=s1[0]&&tau<=s1[1])g+=poly(pts,col,2.4,.55);};
+  act(arch.s1,C.A,0,[.15,1.3]); act(arch.s2,C.B,1,[.15,3.3]); act(arch.s3,C.Cc,2,[.15,1.3]); act(arch.s4,C.red,3,[.15,3.5]);
+  if(S(0,2.1,3.0))g+=poly([[SX[0]+SW[0]/2,CORE.y+CORE.h],[SX[0]+SW[0]/2,SY]],C.A,2.4,.55);
+  if(S(2,2.1,3.0))g+=poly([[SX[2]+SW[2]/2,CORE.y+CORE.h],[SX[2]+SW[2]/2,SY]],C.Cc,2.4,.55);
+  // ── tools row ──
+  TOOLS.forEach((tl,i)=>{const x=TX(i);
+    let flash=0,fc=C.red;
+    if(k===1&&i===1)flash=pulse(tau,3.0,.9);
+    if(k===3&&i===4)flash=pulse(tau,3.3,.7);
+    g+=card(x,TY,TW,TH,{stroke:flash>0?fc:C.line,sw:1+flash*1.5});
+    g+=`<rect x="${x+12}" y="${TY+11}" width="24" height="24" rx="7" fill="${tl.c}" opacity=".13"/>`+text(x+24,TY+27,tl.L,{size:10.5,w:700,fill:tl.c===C.faint?C.sub:tl.c,anchor:'middle'});
+    g+=text(x+44,TY+28,tl.n,{size:tl.n.length>12?11.2:12,w:650});
+    g+=`<circle cx="${x+16}" cy="${TY+49}" r="3" fill="${tl.c}"/>`+text(x+24,TY+52.5,tl.s,{size:10,fill:C.sub,mono:true});
+  });
+  // ── core ──
+  g+=`<rect x="${CORE.x}" y="${CORE.y}" width="${CORE.w}" height="${CORE.h}" rx="18" fill="url(#focal)" filter="url(#sh)"/>`;
+  g+=text(44,244,'codevira',{size:17,w:750,fill:'#fff'})+text(124,244,'shared daemon · one process for every agent and project',{size:12,fill:'#dfe6ff'});
+  g+=text(856,244,'127.0.0.1 only · opt-in',{size:10.5,fill:'#cfd8ff',anchor:'end',mono:true});
+  g+=text(44,264,'or one process per session (stdio, the default): same tools, same memory',{size:10.5,fill:'#c3ccf6'});
+  const tiles=[
+    ['1 · ROUTER','Binds every call',['X-Codevira-Project','Bearer token (0600)','Host / Origin checks']],
+    ['2 · MCP TOOLS','36 tools',['record_decision','search_decisions','get_session_context']],
+    ['3 · ENFORCEMENT','7 policies',['PreToolUse hooks','git pre-commit','do_not_revert locks']],
+    ['4 · CODE GRAPH','Incremental index',['a watcher per project','re-parse changed files','one transaction']],
+  ];
+  const status=[null,null,null,null], hi=[0,0,0,0], hc=[C.A,C.A,C.A,C.A];
+  if(k===0){hi[0]=pulse(tau,1.1,.9);hc[0]=C.A;if(tau>1.1&&tau<3.6)status[0]=['→ billing-api (main)',C.A];
+            hi[1]=pulse(tau,1.6,.9);hc[1]=C.A;if(tau>1.6&&tau<3.6)status[1]=['record_decision ✓',C.A];}
+  if(k===1){hi[2]=pulse(tau,1.15,1.2);hc[2]=C.red;if(tau>1.2&&tau<3.8)status[2]=['web-app lock → block',C.red];}
+  if(k===2){hi[3]=pulse(tau,1.15,1.1);hc[3]=C.Cc;if(tau>1.2&&tau<3.8)status[3]=['1 file · ~0.15 s',C.Cc];}
+  if(k===3){hi[0]=pulse(tau,1.3,1.1);hc[0]=C.red;if(tau>1.35&&tau<3.8)status[0]=['no project → refused',C.red];}
+  tiles.forEach((tl,j)=>{const x=TILEX(j),y=TILEY;
+    g+=`<rect x="${x}" y="${y}" width="${TILEW}" height="${TILEH}" rx="12" fill="#ffffff"/>`;
+    g+=ring(x,y,TILEW,TILEH,hc[j],hi[j]);
+    g+=text(x+16,y+22,tl[0],{size:9.5,w:700,fill:C.focalA,ls:'.06em'});
+    g+=text(x+16,y+42,tl[1],{size:14,w:700});
+    tl[2].forEach((ln,m)=>{g+=text(x+16,y+64+m*17,ln,{size:10.5,fill:C.sub,mono:true});});
+    if(status[j]){const [s,col]=status[j];const f=clamp((k*STAGE+tau-(k*STAGE+ (j===0&&k===0?1.1:j===1?1.6:1.2)))*5);
+      g+=`<rect x="${x+10}" y="${y+TILEH-30}" width="${TILEW-20}" height="22" rx="7" fill="${col}" opacity="${.12*f}"/>`+text(x+TILEW/2,y+TILEH-15,s,{size:11,w:650,fill:col,anchor:'middle',op:f});}
+    if(j<3){const ax=x+TILEW+2;const on=(k===0&&j===0)?pulse(tau,1.45,.5):0;
+      g+=`<path d="M${ax+1},${y+TILEH/2-5} l7,5 l-7,5" fill="none" stroke="#ffffff" stroke-width="2" opacity="${.45+.55*on}"/>`;}
+  });
+  g+=text(450,CORE.y+CORE.h-18,'background work keeps its project · restarts itself after an upgrade · log capped at 10 MB',{size:10.5,fill:'#dfe6ff',anchor:'middle'});
+  // ── storage ──
+  const projects3=[
+    {n:'billing-api',c:C.A,lines:['JSONL is the source of truth','bcrypt for passwords']},
+    {n:'web-app',c:C.B,lines:['keep REST v1 stable','feature flags via env'],lock:0},
+    {n:'mobile',c:C.Cc,lines:['offline-first sync','no PII in logs']},
+  ];
+  projects3.forEach((p,j)=>{const x=SX[j],w=SW[j],y=SY;
+    let f=0;if(k===0&&j===0)f=pulse(tau,2.85,.9);if(k===2&&j===2)f=pulse(tau,2.85,.9);
+    g+=card(x,y,w,SH,{stroke:f>0?p.c:C.line,sw:1+f*1.5});
+    g+=`<rect x="${x}" y="${y+16}" width="4" height="${SH-32}" rx="2" fill="${p.c}"/>`;
+    g+=text(x+18,y+28,p.n,{size:14,w:700})+text(x+18,y+46,'.codevira/ · in the repo',{size:10,fill:C.sub,mono:true});
+    g+=text(x+18,y+70,'DECISIONS',{size:9,w:700,fill:C.faint,ls:'.08em'});
+    p.lines.forEach((ln,m)=>{const ly=y+90+m*20;let col=C.ink;
+      if(p.lock===m){g+=lock(x+w-30,ly-12,C.B);
+        const lf=k===1?pulse(tau,1.3,1.4):0;if(lf>0)g+=`<rect x="${x+10}" y="${ly-14}" width="${w-20}" height="20" rx="6" fill="${C.red}" opacity="${.12*lf}"/>`;}
+      g+=`<circle cx="${x+22}" cy="${ly-4}" r="3" fill="${p.c}"/>`+text(x+31,ly,ln,{size:11,fill:col});});
+    if(j===0){const appear=t>=3.0&&t<15.5?clamp((t-3.0)*3)*clamp((15.5-t)*3):0;const ly=y+130;
+      if(appear>0){g+=`<g opacity="${appear}"><circle cx="${x+22}" cy="${ly-4}" r="3" fill="${p.c}"/>`+text(x+31,ly,'idempotency keys on retries',{size:11,w:600})+`</g>`;
+        g+=chip(x+31,ly+6,'from worktree agent-2',p.c,{w:140,size:9.5,op:appear,bgop:.12});}}
+    const gy=y+SH-30; let glabel='graph.db',gc=C.focalB,gf=0;
+    if(j===2&&k===2){gf=pulse(tau,2.85,1.0);if(tau>2.85)glabel='graph.db · updated';}
+    if(!(j===0&&t>=3.0&&t<15.5))g+=chip(x+18,gy,glabel,gc,{w:glabel.length*6.4+20,mono:true,size:10,bgop:.10+.2*gf});
+  });
+  // global home
+  {const x=SX[3],w=SW[3],y=SY;g+=card(x,y,w,SH);
+   g+=icon(x+14,y+14,'~',C.sub)+text(x+52,y+28,'~/.codevira',{size:14,w:700,mono:true})+text(x+52,y+45,'per machine',{size:10,fill:C.sub});
+   const gl=[['global.db','project registry'],['daemon/token','0600'],['projects/<key>/','code graph'],['└ worktrees/<wt>/','caches'],['logs/','daemon.log ≤ 10 MB']];
+   gl.forEach((r,m)=>{const ly=y+72+m*20;g+=text(x+16,ly,r[0],{size:10.5,mono:true})+text(x+w-14,ly,r[1],{size:10,fill:C.sub,anchor:'end'});});}
+  // ── packets ──
+  const pk=(pts,u,label,col,op=1)=>{const p=along(pts,ease(u));g+=packet(p[0],p[1],label,col,op);};
+  if(S(0,.15,1.15))pk(arch.s1,(tau-.15)/1.0,'billing-api',C.A);
+  if(S(0,2.1,2.9)){const u=ease((tau-2.1)/.8);g+=packet(SX[0]+SW[0]/2,lerp(CORE.y+CORE.h,SY-2,u),'decision',C.A);}
+  if(S(1,.15,1.15))pk(arch.s2,(tau-.15)/1.0,'PreToolUse · Edit',C.B);
+  if(S(1,2.2,3.2)){const pts=[...arch.s2].reverse();pk(pts,(tau-2.2)/1.0,'blocked',C.red);}
+  if(S(1,3.0,3.9))g+=chip(TX(1)+TW/2-50,TY-26,'edit refused',C.red,{w:100,op:clamp((tau-3.0)*6)*clamp((3.9-tau)*6)});
+  if(S(2,.15,1.15))pk(arch.s3,(tau-.15)/1.0,'saved sync.ts',C.Cc);
+  if(S(2,2.1,2.9)){const u=ease((tau-2.1)/.8);g+=packet(SX[2]+SW[2]/2,lerp(CORE.y+CORE.h,SY-2,u),'graph',C.Cc);}
+  if(S(3,.15,1.35))pk(arch.s4,(tau-.15)/1.2,'no project',C.sub);
+  if(S(3,2.4,3.4)){const pts=[...arch.s4].reverse();pk(pts,(tau-2.4)/1.0,'refused',C.red);}
+  if(S(3,3.2,3.95))g+=chip(TX(4)+TW/2-80,TY-26,'refused · nothing written',C.red,{w:160,op:clamp((tau-3.2)*6)*clamp((3.95-tau)*6)});
+  // ── caption ──
+  const cy=712;g+=card(24,cy,852,44,{r:12});
+  for(let i=0;i<4;i++)g+=`<circle cx="${46+i*16}" cy="${cy+22}" r="${i===k?5:3.5}" fill="${i===k?C.focalA:C.line}"/>`;
+  const cf=clamp(tau*5)*clamp((STAGE-tau)*5);
+  g+=`<text x="116" y="${cy+27}" font-family="${FONT}" font-size="13" opacity="${cf}"><tspan font-weight="700" fill="${C.ink}">${esc(CAPS[k][0])}</tspan><tspan fill="${C.sub}" font-size="12.5">  →  ${esc(CAPS[k][1])}</tspan></text>`;
+  g+=text(W-28,H3-8,'codevira 4.3',{size:10,fill:C.faint,anchor:'end'});
+  return frameH(g,H3);
+}
+function frameH(inner,h){return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${h}" viewBox="0 0 ${W} ${h}">${defs()}<rect width="${W}" height="${h}" fill="${C.ground}"/>${inner}</svg>`;}
+
+const SCENES={routing:scene1,worktrees:scene2,architecture:scene3};
 const q=new URLSearchParams(location.search);
 const scene=SCENES[q.get('scene')||'routing'];
 const root=document.getElementById('root');
 if(q.has('n')){const t0=+q.get('t0')||0,n=+q.get('n'),dt=+q.get('dt');
-  root.innerHTML=Array.from({length:n},(_,k)=>scene(t0+k*dt)).join('');}
+  // unique ids per stacked frame: shared filter/gradient ids made identical frames render differently
+  root.innerHTML=Array.from({length:n},(_,k)=>scene(t0+k*dt).replace(/(id="|url\(#)(sh|glow|focal|halo)\b/g,`$1$2_${k}`)).join('');}
 else{const start=performance.now();(function loop(){root.innerHTML=scene((performance.now()-start)/1000);requestAnimationFrame(loop);})();}
 </script></body></html>

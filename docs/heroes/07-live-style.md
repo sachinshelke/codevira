@@ -1,5 +1,7 @@
 # Hero 7 — Live Style Enforcement
 
+> **Status (4.3.0): NOT SHIPPED. Live Style Enforcement was removed in the 2026-05-22 surface-cut audit (2.2.0+) and does not exist in the code: no `live_style` policy and no `CODEVIRA_LIVE_STYLE_*` variables; its inputs (the preferences and learned-rules tools) were removed too, and `get_session_context` carries a one-line `style` panel instead. This page is kept as the original v2.0 design record only. Nothing below describes behaviour you can get today; commands, environment variables, tables and files named below do not exist.**
+
 > "AI writes generically-correct code that doesn't match your team's idioms. Surface the mismatch."
 
 The sixth policy hero. Where Heroes 1, 2, 4 are PreToolUse blockers, Hero 7 fires on **PostToolUse** — checking the AI's diff AFTER it lands and warning if it violates recorded preferences (`snake_case` vs `camelCase`, indent style, quote style, etc.).

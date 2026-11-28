@@ -1,5 +1,7 @@
 # Hero 10 — AI Promotion Score
 
+> **Status (4.3.0): NOT SHIPPED. AI Promotion Score was removed in the 2026-05-22 surface-cut audit (2.2.0+) and does not exist in the code: no `ai_promotion` policy, no `codevira insights` command, no `CODEVIRA_AI_PROMOTION_*` variables. This page is kept as the original v2.0 design record only. Nothing below describes behaviour you can get today; commands, environment variables, tables and files named below do not exist.**
+
 > "Codevira learns silently. Show the user what's working — and what isn't."
 
 The seventh policy hero. First **SESSION_START** policy — fires when a new AI session begins, summarizes which past decisions held up under git scrutiny, and surfaces the top stable patterns as injected context.

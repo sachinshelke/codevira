@@ -1,5 +1,7 @@
 # Pillar 1 — Frictionless setup (`codevira setup`)
 
+> **Status (4.3.0): shipped, with a smaller surface than described.** `codevira setup [-y] [--dry-run] [--ide IDE] [--force] [--no-hooks] [--no-nudge-files] [--no-mcp] [--daemon|--no-daemon] [--all-projects]`. `--ide` accepts `claude`, `claude_desktop`, `cursor`, `antigravity`, `agents_md` (MCP config for the first four; Codex entries are written only with `--daemon`). It writes MCP entries, installs the 5 Claude Code hook scripts (`~/.claude/hooks/codevira-*.sh`) and one nudge file, `AGENTS.md`: the per-IDE `CLAUDE.md` / `GEMINI.md` / `.cursor/rules` / `.windsurfrules` / copilot files and Windsurf support described below were removed in 2.2.0. `codevira register` and `codevira configure` no longer exist (`codevira register-all` is the repair command), `CODEVIRA_SETUP_NONINTERACTIVE` and `mcp_server/agents_md.py` do not exist (see `mcp_server/storage/agents_md_generator.py`), and MCP entries are per project, not global (see [config-hygiene](../troubleshooting/config-hygiene.md)). The 60-second and 4.2-second figures below are design targets, not measurements.
+
 > The first 60 seconds determine whether someone keeps codevira installed.
 > Today: a user has to run `init`, then `register`, then read several `configure` flags, then learn which AI tool wants which JSON key, then restart their IDE. That's a four-step setup spread across three commands and a forum post.
 > Pillar 1 collapses that into **one prompt**: `codevira setup`.

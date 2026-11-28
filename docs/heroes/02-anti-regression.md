@@ -1,5 +1,7 @@
 # Hero 2 — Anti-Regression Memory
 
+> **Status (4.3.0): shipped and on by default (`block`).** Correction to the text below: there is **no `codevira fix-noted` command**. The only source of fix records is the git history scan of commits whose subject starts with `fix:`, `bug:`, `hotfix:` or `fixes #N`, stored in `<data dir>/graph/fixes.db` (one copy shared by a project and its worktrees) and re-scanned on read when HEAD has moved. At most the 20 most recent fixes per file are checked. Setting: `CODEVIRA_ANTI_REGRESSION_MODE` (`off`|`warn`|`block`).
+
 > "We fixed this six weeks ago — please don't put the bug back."
 
 The fifth policy hero. When the AI's proposed Edit looks like it reverts a previously-fixed bug (per the project's git history of `fix:` commits + manual `codevira fix-noted` flags), Hero 2 blocks the edit and surfaces the original fix.

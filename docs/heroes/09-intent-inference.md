@@ -1,5 +1,7 @@
 # Hero 9 — Proactive Intent Inference
 
+> **Status (4.3.0): NOT SHIPPED. Proactive Intent Inference was removed in the 2026-05-22 surface-cut audit (2.2.0+) and does not exist in the code: no intent classifier, no `intent_inference` policy and no `CODEVIRA_INTENT_INFERENCE_*` variables. Prompt-time context is now `RelevanceInject` only (see Hero 5). This page is kept as the original v2.0 design record only. Nothing below describes behaviour you can get today; commands, environment variables, tables and files named below do not exist.**
+
 > "AI makes 5 round-trips fetching context it could have gotten in one shot. Pre-fetch what the prompt obviously needs."
 
 The eighth policy hero. Fires on **USER_PROMPT_SUBMIT** alongside Hero 5 (Cross-Session Consistency) but adds a different layer: **intent classification + file-mention extraction → per-intent context pre-fetch**.

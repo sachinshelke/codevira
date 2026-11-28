@@ -1,9 +1,16 @@
 # Codevira QA Playbook — 22 Testing Angles
 
-> Battle-tested catalog of QA angles. Originated from Week-1 engine sprint
-> where 5 progressive rounds of QA caught 15 real bugs. Each round used a
+> Catalog of QA angles. Originated from the Week-1 engine sprint of the
+> v2.0 build, where 5 progressive rounds of QA caught 15 bugs
+> (`docs/v2-execution-log.md`, Week 1 summary). Each round used a
 > different angle. This playbook codifies the angles so every hero (1–10)
 > goes through the same gauntlet before alpha.
+>
+> This is a *process* document written during the v2.0 build. It is
+> separate from the **release gates** (G1-G5), which are enforced by
+> tooling: see [release-process.md](release-process.md). The schedule
+> sections below ("Week N", "alpha", "pre-beta") describe the v2.0 plan
+> and are kept as history, not as a current calendar.
 
 ## Why this exists
 
@@ -139,9 +146,8 @@ Two extremes to avoid:
 | Pre-beta (week 13) | Tier 1 + 2 + selected Tier 3 | **~1 day** |
 | Pre-GA (week 14) | All 22 angles | **~2 days** |
 
-**Total v2.0 QA spend: ~60 hours over 14 weeks** ≈ 1.5 weeks of work
-spread across the release. ~10-15% of dev time — the standard real-
-product ratio.
+**Total v2.0 QA budget (planned, not measured): ~60 hours over 14
+weeks**, about 1.5 weeks of work spread across the release.
 
 ### v2.0 concrete schedule
 
@@ -270,7 +276,7 @@ After Week 1's 5-round QA:
    in-process unit tests.** R3 and R5 used hands-on; both found bugs
    unit tests passed.
 5. **Performance numbers must be measured, not trusted.** R3 found
-   the 50ms p95 spec target was wrong (real number is ~67ms). R4
+   the 50ms p95 spec target was wrong (measured ~67ms for the full hook round-trip at that time; `docs/v2-execution-log.md`). R4
    found the fast path saves 15.6×. Both required hands-on measurement.
 
 After Week 2's 4-round QA:
@@ -369,13 +375,12 @@ After Weeks 1-4 integrated QA:
     functions: `atomic_write_text(path, content, *, mode=None)`,
     `atomic_write_bytes(path, content, *, mode=None)`, and
     `file_lock(path, *, exclusive=True)` (context manager — Posix
-    fcntl.flock + Windows sentinel-file fallback). All 16 then-known
+    fcntl.flock + Windows sentinel-file fallback). Every then-known
     write sites were repointed at it. Two regression suites pin the
     invariants: `tests/storage/test_concurrent_writes.py` (50-thread
     in-process) and `tests/storage/test_cross_process_writes.py`
     (20 subprocesses via multiprocessing.spawn). Plus an adversarial
-    chaos harness at `scripts/chaos_smoke.py` (8 attack categories,
-    29 sub-tests). Any new write site introduced after v3.0.0 MUST go
+    chaos harness at `scripts/chaos_smoke.py` (8 attack categories). Any new write site introduced after v3.0.0 MUST go
     through `storage.atomic` or surface as a code-review red flag.
 
 After Week-5 retrospective (the "have you done QC seriously?" round):

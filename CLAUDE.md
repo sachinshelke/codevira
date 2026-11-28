@@ -5,11 +5,11 @@ This project uses **Codevira** to give every AI coding tool you use shared memor
 
 ## When to call which Codevira tool
 
-Call these MCP tools at the moments the description matches your action — they are fast (tens of ms), token-efficient (summary-by-default), and what makes the project's memory available to you.
+Call these MCP tools at the moments the description matches your action — they are token-efficient (compact summaries by default), and what makes the project's memory available to you.
 
 ### At the start of every session
 
-- **`get_session_context()`** — Always call this first. Returns a ~500-token brief: current focus, recent decisions, top open items. Without it you're blind to the project's history.
+- **`get_session_context()`** — Always call this first. Returns a compact brief (targeted at ~500 tokens): the current phase and its next action, the most recent sessions and decisions, and a one-line style panel. Without it you're blind to the project's history.
 
 ### Before modifying any file
 
@@ -19,7 +19,7 @@ Call these MCP tools at the moments the description matches your action — they
 
 ### Before adopting a pattern, library, or naming convention
 
-- **`get_session_context()`** — its `style` panel carries the top communication preferences (~30 tokens), so match them without a separate call. For code style, read the surrounding code: naming, error handling and test layout are visible there and do not need a tool.
+- **`get_session_context()`** — its `style` panel carries the top communication preferences, so match them without a separate call. For code style, read the surrounding code: naming, error handling and test layout are visible there and do not need a tool.
 
   *(`search_preferences` was removed in 4.0 — see "Removed in 4.0" below.)*
 
@@ -27,7 +27,7 @@ Call these MCP tools at the moments the description matches your action — they
 
 - **`record_decision(...)`** — Capture the *why*: what alternatives were considered, why this won, what would force a re-examination. A one-line decision is enough; the value compounds across sessions and across the other AI tools the user opens this project in.
 
-- For commits that fix a bug, prefer commit messages starting with `fix:`, `bug:`, `hotfix:`, or `fixes #N`. Codevira scans these into a fix-history database used by the Anti-Regression hero to block silent re-introduction of fixed bugs. *(v3.7.0: the scan now self-freshens on read — `fix_history.lookup()` re-scans when git HEAD has advanced — so `fix:` commits made after the server started are picked up without a restart.)*
+- For commits that fix a bug, prefer commit messages starting with `fix:`, `bug:`, `hotfix:`, or `fixes #N`. Codevira scans these into a fix-history database used by the Anti-Regression hero to block silent re-introduction of fixed bugs. The scan self-freshens on read (`fix_history.lookup()` re-scans when git HEAD has advanced, since 3.7.0), so `fix:` commits made after the server started are picked up without a restart.
 
 - **`mark_decision_outdated(decision_id, reason)`** (v3.7.0) — retire a decision that is simply no longer true and has NO successor, so it stops surfacing in `search_decisions` / `list_decisions` / `get_session_context` (reversible; audit preserved). Use `supersede_decision` instead when there IS a replacement. A `do_not_revert` decision needs `force=True` (surface its reasoning first).
 
@@ -41,7 +41,7 @@ Codevira's promise is "the project remembers what you did." That promise breaks 
 
 A session that ships code WITHOUT a codevira write call leaves the project's memory stale for the next AI. That's the most common way the wedge breaks. Treat it as part of the definition-of-done.
 
-**Engine enforcement (v3.2.0+, blocking since 4.0):** The `session_log_enforcer` policy fires on `Stop` events. If the session shipped commits AND no `write_session_log` was called between `SESSION_START` and now, it **refuses the Stop** so you can write the log before finishing. Set `CODEVIRA_SESSION_LOG_ENFORCER_MODE=warn` for the pre-4.0 non-blocking nudge, or `off` to disable. The flip was gated on the v3.3.0 instrumentation in `.codevira-cache/enforcer_outcomes.jsonl` (324 Stop evaluations / 7 weeks / 9% warn rate on commit-bearing sessions — a single-machine sample, so expect a higher rate elsewhere). A second consecutive block degrades to a warn, so a session that genuinely cannot write the log still finishes. Logging is still your judgment call for what counts as "meaningful" — if you only answered a question with no commits, the policy stays silent.
+**Engine enforcement (v3.2.0+, blocking since 4.0):** The `session_log_enforcer` policy runs from Claude Code's lifecycle hooks (installed by `codevira setup`) and fires on `Stop` events. If the session shipped commits AND no `write_session_log` was called between `SESSION_START` and now, it **refuses the Stop** so you can write the log before finishing. (A client without these hooks, such as Cursor, is not stopped.) Set `CODEVIRA_SESSION_LOG_ENFORCER_MODE=warn` for the pre-4.0 non-blocking nudge, or `off` to disable. The flip was gated on the v3.3.0 instrumentation in `.codevira-cache/enforcer_outcomes.jsonl` (324 Stop evaluations / 7 weeks / 9% warn rate on commit-bearing sessions — a single-machine sample, so expect a higher rate elsewhere). A second consecutive block degrades to a warn, so a session that genuinely cannot write the log still finishes. Logging is still your judgment call for what counts as "meaningful" — if you only answered a question with no commits, the policy stays silent.
 
 ### When you see "Roadmap drift detected" in your SessionStart context
 
@@ -58,7 +58,7 @@ That warning fires when codevira's claimed phase hasn't been updated for several
 
 ## Memory subsystems (v3.1.0)
 
-v3.1.0 added five memory subsystems on top of the existing decision log. Each has a specific moment to call it; together they cover the gap between "episodic" (decisions) and "the agent's day-to-day state."
+v3.1.0 added five memory subsystems on top of the existing decision log; three remain after the 4.0 cuts (working memory, the skill library, provenance via `origin_of`), the other two (spatial, reflections) and the consensus tools were removed. Each remaining one has a specific moment to call it; together they cover the gap between "episodic" (decisions) and "the agent's day-to-day state."
 
 ### Working memory — intra-session scratchpad
 
@@ -97,8 +97,10 @@ CLI: `codevira induce-skills [--apply] [--yes]` — cluster productive sessions 
 
 ## Removed in 4.0 — do not call these
 
-Fifteen tools were cut on measured usage across 4,203 transcripts. If you
-have them in memory from an older version of this file, they no longer
+Fifteen tools were cut on measured usage across 4,203 transcripts (see
+`CHANGELOG.md`, 4.0.0). The server now advertises 36 tools (a 37th,
+`refresh_graph`, is deliberately hidden from `tools/list`). If you have the
+removed ones in memory from an older version of this file, they no longer
 exist and calling them will fail:
 
 - `consensus_check`, `consensus_status`, `consensus_propose_supersession`,
@@ -108,8 +110,8 @@ exist and calling them will fail:
   `spatial_affordances` — use `get_impact(file_path)` for structural
   neighbours
 - `distill_preferences`, `search_preferences`
-- `get_code`, `get_signature` — Read the file directly; both measured
-  **zero** calls in 2.5 months
+- `get_code`, `get_signature` — Read the file directly; both had
+  **zero** calls in the 2.5 months measured
 
 `get_session_context()` still includes the one-line `style` panel, so
 match the user's communication preferences without needing a tool call.
@@ -120,33 +122,37 @@ Enforcement used to be an IDE hook, which meant only Claude Code
 hard-blocked. `codevira engine install-git-hook` installs a `pre-commit`
 hook that runs locked decisions against staged changes through the same
 engine — so a `do_not_revert` decision is enforced in any editor, because
-they all commit with git.
+they all commit with git. It is opt-in per repository: nothing is installed
+until you run that command.
 
 - `git commit --no-verify` overrides a single commit
-- `CODEVIRA_GIT_HOOK_MODE=warn` (or `off`) changes it globally
+- `CODEVIRA_GIT_HOOK_MODE=warn` (or `off`) changes it globally (default `block`)
 - merge commits are never blocked
 
 ## Rolling back memory (4.0)
 
-`.codevira/` is gitignored, so `git revert` cannot undo a bad migration or
-an accidental wipe. Before any risky operation on the store:
+`.codevira/` is not part of your git history unless a project opted into
+`codevira init --shared` (and in this repo it is gitignored), so `git revert`
+cannot undo a bad migration or an accidental wipe. Before any risky operation
+on the store:
 
 ```bash
 codevira memory snapshot --note "before <whatever>"
 ```
 
-`codevira memory undo` restores it. The current state is captured first,
+`codevira memory undo` restores the most recent snapshot (or `--snapshot
+<name>` from `codevira memory list`). The current state is captured first,
 so the undo is itself undoable.
 
 ## Tool budget discipline
 
 Codevira is **token-efficient by design**:
 
-- Tools return summaries by default. If you need full data, pass `full=true`.
-- `get_session_context()` is one ~500-token call — not a stream of round-trips.
+- Search and list tools return one-line summaries plus IDs by default. For full records pass `full=true` (`search_decisions`, `list_decisions`, `get_history`, `get_node`) or fetch chosen IDs with `expand(ids=[...])`.
+- `get_session_context()` is one compact call — not a stream of round-trips.
 - Don't call the same tool five times with slight variations. One precise call beats five exploratory ones.
 
-If a tool returns more than you need, narrow the query. If it returns less than you need, escalate to `full=true` rather than calling it again.
+If a tool returns more than you need, narrow the query. If it returns less than you need, escalate to `full=true` or `expand` rather than calling it again.
 
 ## Decision protection (the `do_not_revert` flag)
 

@@ -1,5 +1,7 @@
 # Hero 3 — Scope Contract Lock
 
+> **Status (4.3.0): NOT SHIPPED. Scope Contract Lock was removed in the 2026-05-22 surface-cut audit (2.2.0+) and does not exist in the code: no `scope_contract` policy or module, no `CODEVIRA_SCOPE_LOCK_*` variables; the engine registers 7 policies and this is not one of them. This page is kept as the original v2.0 design record only. Nothing below describes behaviour you can get today; commands, environment variables, tables and files named below do not exist.**
+
 > "AI scope creep — 'fix this null check' becomes 'and refactor 3 unrelated files'. Block it."
 
 The ninth hero. **Highest-risk in the master plan**: relies on intent inference (which can mis-classify) AND blocks Edits (which can frustrate users when wrong). Off by default; opt-in per project.

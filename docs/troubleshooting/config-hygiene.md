@@ -16,32 +16,40 @@ wrong until you clean the config.
   `/private/var/folders/.../T/tmp.XXXX/…` that no longer exists.
 - `~/.codevira/projects/` fills with `…_T_tmp…`, `…pytest…`, or
   `…cv-isolated…` directories you never created.
+- (Before 4.3.0) one `…_worktrees_…` directory per git worktree. Since 4.3.0 a
+  linked worktree is not a project: its caches live under the main project's
+  `worktrees/` folder and the server cleans up stale ones itself, once a day
+  (see `CHANGELOG.md` 4.3.0). Older leftovers are removed on the first start
+  after upgrading; the removal manifest is written to
+  `~/.codevira/logs/prune-<time>.json`.
 
 ## Root cause
 
-`codevira init` **auto-injects** codevira into *every* installed IDE's MCP config
-(Claude Code, Claude Desktop, Cursor, Antigravity). So if `init` runs
+`codevira init` and `codevira setup` **auto-inject** codevira into *every*
+detected IDE's MCP config (Claude Code, Claude Desktop, Cursor, Antigravity;
+Codex too when the shared daemon is in use). So if `init` runs
 in a **throwaway or temporary directory** — a scratch repo, a test harness, a
 `mktemp` dir — it writes a real entry into your real IDE configs pointing at that
 throwaway path, and registers a project dir under `~/.codevira/projects/`. When
 the throwaway directory is later deleted, the entry is left pinned to a path that
 no longer exists.
 
-**Claude Desktop is the most visible victim.** Its MCP config
-(`~/Library/Application Support/Claude/claude_desktop_config.json`) is **not
-project-aware** — no open-folder concept, no per-project config scope, and it
-doesn't send workspace "roots" to the server. So a **single** `codevira` entry
-must be pinned to **one** project via `--project-dir`, and whatever ran `init`
-last wins — a stray `init` silently repoints it.
+**What each client gets today.** Claude Desktop and Antigravity cannot tell
+codevira which project is open, so each project gets its **own pinned entry**
+(`codevira-<project>`, `--project-dir <folder>`), and several run in parallel at
+the cost of a longer tool list. Claude Code gets a project-scoped pinned entry
+under `~/.claude.json` (`projects[<folder>].mcpServers`). Cursor gets one
+`codevira` entry in `~/.cursor/mcp.json` that binds per project. With the opt-in
+shared daemon (`codevira setup --daemon`), every client gets an HTTP entry whose
+`X-Codevira-Project` header (or, for Claude Desktop, `connect --project <folder>`)
+names the folder. Either way each project reads its **own** memory; a stray
+entry only points a client at a folder that is gone or at the wrong one.
 
-> This is a *client* limitation, not codevira's. Claude Code **is**
-> project-aware, so one bare `codevira` entry (no `--project-dir`) auto-binds to
-> whichever project you have open — that is the "single MCP, many projects"
-> model. Desktop and Antigravity can't auto-detect, so to cover several projects
-> there you register **one named entry per project** (`codevira-lh`,
-> `codevira-udap`, …) — they run in parallel, at the cost of a longer tool list.
-> Either way, each project reads its **own** in-repo memory; only the auto-detect
-> convenience differs.
+> `codevira register-all` is the repair command and writes a different shape
+> for Claude Desktop: **one** dynamic `codevira` entry with no `--project-dir`
+> and `CODEVIRA_IDE=claude_desktop`, which binds per tool call from the call's
+> file path (so Desktop does not load one server per project). Both shapes are
+> valid; do not "fix" one into the other by hand.
 
 > Prevention: don't run `codevira init` in scratch/temp directories. If you must,
 > run it with the IDE injection disabled: `codevira init --no-inject`.
@@ -60,6 +68,7 @@ home = pathlib.Path.home()
 surfaces = {
     "Claude Desktop":       home/"Library/Application Support/Claude/claude_desktop_config.json",
     "Claude Code":          home/".claude.json",
+    "Cursor":               home/".cursor/mcp.json",
     "Antigravity shared":   home/".gemini/config/mcp_config.json",
     "Antigravity per-app":  home/".gemini/antigravity/mcp_config.json",
 }
@@ -71,9 +80,14 @@ for label, p in surfaces.items():
         for k, v in (servers or {}).items():
             if "codevira" not in k.lower(): continue
             args = " ".join(map(str, v.get("args") or []))
-            dead = bool(TEMP.search(args)) or ("--project-dir" in args and
-                   not pathlib.Path(args.split("--project-dir",1)[1].strip().split()[0]).exists())
-            print(f"  {'STRAY' if dead else 'ok   '} [{label}/{scope}] {k} -> {args or '(bare)'}")
+            hdr = (v.get("headers") or {}).get("X-Codevira-Project", "")  # shared-daemon entry
+            if "connect" in args and "--project" in args:                  # Desktop daemon bridge
+                hdr = args.split("--project", 1)[1].strip().split()[0]
+            pins = [hdr] if hdr and not hdr.startswith("$") else []
+            if "--project-dir" in args:
+                pins.append(args.split("--project-dir", 1)[1].strip().split()[0])
+            dead = bool(TEMP.search(args + " " + hdr)) or any(not pathlib.Path(x).exists() for x in pins)
+            print(f"  {'STRAY' if dead else 'ok   '} [{label}/{scope}] {k} -> {args or hdr or '(bare/dynamic)'}")
     check("top", d.get("mcpServers"))
     for proj, pd in (d.get("projects") or {}).items():   # Claude Code project scope
         check(proj[-30:], (pd or {}).get("mcpServers"))
@@ -108,42 +122,38 @@ codevira doctor
 
 ### Claude Desktop specifically
 
-Because Desktop can only hold one project, the fix is to **remove** the stray
-entry and, if you want codevira in Desktop at all, **re-pin it to one real
-project** (back it up first):
+`codevira untrack <path>` (above) already removes that project's Desktop entry.
+To do it by hand, remove the stray entry **by its key** (`codevira-<project>`
+for pinned entries, `codevira` for the single dynamic entry `register-all`
+writes). Back the file up first:
 
 ```bash
 CFG="$HOME/Library/Application Support/Claude/claude_desktop_config.json"
 cp "$CFG" "$CFG.bak-$(date +%Y%m%d-%H%M%S)"
 
-# Remove the codevira entry:
-python3 - "$CFG" <<'PY'
+# Remove ONE entry by key (edit KEY first):
+python3 - "$CFG" "codevira-throwaway-project" <<'PY'
 import json, sys
-p = sys.argv[1]; d = json.load(open(p))
-d.get("mcpServers", {}).pop("codevira", None)
+p, key = sys.argv[1], sys.argv[2]
+d = json.load(open(p))
+removed = d.get("mcpServers", {}).pop(key, None)
 json.dump(d, open(p, "w"), indent=2)
-print("removed codevira from Claude Desktop")
-PY
-
-# OPTIONAL — re-pin Desktop to ONE project (e.g. the one you use it for).
-# Note: --project-dir is a TOP-LEVEL arg (before the subcommand), and
-# --no-inject writes only the in-repo memory scaffold (no IDE config changes):
-codevira --project-dir "/Users/you/Documents/Projects/MyProject" init --no-inject
-python3 - "$CFG" "$(command -v codevira)" "/Users/you/Documents/Projects/MyProject" <<'PY'
-import json, sys
-cfg, cmd, proj = sys.argv[1], sys.argv[2], sys.argv[3]
-d = json.load(open(cfg)); d.setdefault("mcpServers", {})["codevira"] = {
-    "command": cmd, "args": ["--project-dir", proj], "env": {"CODEVIRA_IDE": "claude_desktop"}}
-json.dump(d, open(cfg, "w"), indent=2); print("pinned Claude Desktop ->", proj)
+print("removed" if removed else "no such key:", key)
 PY
 ```
+
+To get a correct entry back for a real project, run `codevira setup` (or
+`codevira init`) inside it. That writes a pinned `codevira-<project>` entry
+and does not disturb the entries of other projects. Use
+`codevira init --no-inject` only when you want the in-repo memory scaffold
+without touching any IDE config.
 
 Then **fully quit and reopen** the IDE so it re-reads the config.
 
 ## 3. Verify
 
 ```bash
-codevira doctor        # committed_memory, claude_binding_conflict, ghost_projects, mcp_running_versions
+codevira doctor        # see: committed_memory, claude_binding_conflict, ghost_projects, mcp_running_versions, registry_rows
 ```
 
 All checks green (or only informative warnings) means the machine is clean.

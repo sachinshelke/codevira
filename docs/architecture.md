@@ -1,78 +1,64 @@
-# Codevira — Architecture (v3.7.0)
+# Codevira — Architecture (4.3.0)
 
-> Codevira is a lean cross-IDE decision-enforcement layer.
-> ~1-2 MB per project. In your repo. No cloud. No vectors. MIT.
+> Codevira is a cross-IDE decision-enforcement layer: a local MCP server plus
+> lifecycle hooks, backed by plain files in your project. No cloud, no
+> vector database. MIT.
 >
-> History: v3.0.0 contracted the tool surface 33 → 23 (changesets,
-> preferences, and learned_rules tools removed per the 2026-05-22
-> surface-cut audit) and consolidated all storage writes through
-> `mcp_server/storage/atomic.py` for crash-safety + concurrent-writer
-> safety on both Posix and Windows. v3.1.0 added five memory
-> subsystems (working memory, skills, spatial, consensus, reflections;
-> +24 tools). v3.3.0 added preference capture (`distill_preferences` /
-> `search_preferences`), taking the tool surface to 49 AI-facing tools.
-> v3.4.0 is a precision + hygiene release (no tool-surface change):
-> the engine wiring now hands `Write` an honest `--- before/--- after`
-> diff (read from disk) so the additive-edit guards stop false-blocking
-> purely-additive full-file writes, and `codevira projects` gained
-> staleness labels + an `archive` subcommand + an ephemeral-path guard.
-> v3.5.0 grew the read side (summary-first `expand`, read-only
-> session-transcript ingest, the relevance eval + learned weight
-> tuning, content-aware decision lock). v3.6.0 added symbol/region-level
-> decision locking + cross-project decision search. v3.7.0 makes memory
-> *fresh* (supersede-on-write + freshness-ranked reads +
-> `mark_decision_outdated`), makes the decision log safe for **two
-> engineers on one repo** (deterministic id-collision repair in
-> `storage/id_repair.py`, surfaced via `codevira repair-ids` + a git
-> merge driver), extracts the shared similarity core to
-> `storage/reconcile.py`, and makes the project-root pin per-request (a
-> `contextvars.ContextVar` in `paths.py`) — the tool surface is now 51
-> AI-facing tools (`mark_decision_outdated` added).
+> Release history is in [`CHANGELOG.md`](../CHANGELOG.md); this page describes
+> the code as it is on the 4.3.0 branch. Where it names a version, that is
+> where a behaviour changed, not a promise about older releases.
 
 ## The three layers (top to bottom)
 
 ```
 ┌───────────────────────────────────────────────────────────────────┐
-│  YOUR IDE                                                         │
-│  Claude Code / Cursor / Antigravity / Codex / Cline            │
-│  / Aider / Roo / Goose / Continue / Claude Desktop / etc.         │
+│  YOUR AI TOOL                                                     │
+│  Claude Code / Cursor / Antigravity / Claude Desktop / Codex      │
+│  (MCP config written by `codevira setup`; other MCP clients can   │
+│  be pointed at `codevira` by hand)                                │
 └───────────────────────────────────────────────────────────────────┘
                             │
-                            │  MCP (stdio JSON-RPC)
+                            │  MCP: stdio JSON-RPC (default), or
+                            │  Streamable HTTP via the shared daemon
                             ↓
 ┌───────────────────────────────────────────────────────────────────┐
-│  CODEVIRA MCP SERVER                                              │
-│  ~66 MB pipx install, ~0.6s cold start, ~2ms warm calls           │
+│  CODEVIRA MCP SERVER   (mcp_server/server.py)                     │
 │                                                                   │
-│  Tools (51 surfaced to AI clients):                               │
-│    Decisions: record_decision / search_decisions / list_decisions │
-│               / list_tags / supersede_decision / check_conflict   │
-│               / get_history / reaffirm_decision /                 │
-│               set_decision_flag / mark_decision_outdated          │
-│    Sessions:  write_session_log / get_session_context             │
-│    Phases:    get_roadmap / get_phase / add_phase /               │
+│  36 tools (verify: `list_tools()` in mcp_server.server):          │
+│    Decisions (11): record_decision / search_decisions /           │
+│               list_decisions / list_tags / supersede_decision /   │
+│               check_conflict / get_history / reaffirm_decision /  │
+│               set_decision_flag / mark_decision_outdated /        │
+│               expand (full records for summary-first results)     │
+│    Sessions (2): write_session_log / get_session_context          │
+│    Phases (8): get_roadmap / get_phase / add_phase /              │
 │               update_phase_status / defer_phase / complete_phase  │
 │               / bulk_import_phases / update_next_action           │
-│    Code graph: get_node / get_impact / query_graph                │
-│               / get_signature / get_code / get_playbook           │
-│    Memory (v3.1.0): working_* / *_skill[s] / spatial_* /          │
-│               consensus_* / origin_of / reflect[ions]             │
-│    Preferences (v3.3.0): distill_preferences /                    │
-│               search_preferences                                  │
+│    Code graph (4): get_node / get_impact / query_graph /          │
+│               get_playbook                                        │
+│    Working memory (4): working_add / working_get /                │
+│               working_promote / get_working_context               │
+│    Skills (6): record_skill / get_skill / apply_skill_outcome /   │
+│               list_skills / supersede_skill /                     │
+│               promote_skill_to_playbook                           │
+│    Provenance (1): origin_of                                      │
 │                                                                   │
-│  Hooks (8 active engine policies):                                │
-│    PreToolUse → DecisionLock blocks Edit/Write that violate       │
-│                 do_not_revert. (THE moat — no competitor blocks)  │
+│  Engine (mcp_server/engine/): 7 policies register by default      │
+│    PreToolUse → DecisionLock blocks Edit/Write that violate a     │
+│                 do_not_revert decision                            │
 │                 + AntiRegression blocks reintroducing a fix       │
 │                 + BlastRadiusVeto warns on high-impact edits      │
-│    UserPromptSubmit → RelevanceInject injects ≤3 decisions or     │
-│                       0 tokens off-topic                          │
-│                       + PromptCapture records sanitized prompts   │
-│                         for preference distillation (v3.3.0)      │
-│    PostToolUse → PostEditGraphRefresh keeps code graph fresh      │
-│                  + TokenBudgetPersist for session budgets         │
-│    Stop → SessionLogEnforcer nudges write_session_log when        │
-│           commits shipped without one (v3.2.0)                    │
+│    UserPromptSubmit → RelevanceInject adds <=3 relevant decisions │
+│                       (or nothing when none score high enough)    │
+│    PostToolUse → PostEditGraphRefresh keeps the code graph fresh  │
+│    SessionStart/Stop → SessionLogEnforcer: refuses a Stop that    │
+│                 shipped commits with no write_session_log (4.0+;  │
+│                 CODEVIRA_SESSION_LOG_ENFORCER_MODE=warn|off)      │
+│    Stop → TokenBudgetPersist writes the session's token summary   │
+│           to <data dir>/logs/token_budget.jsonl (telemetry only)  │
+│  The same evaluator also runs as a git pre-commit hook            │
+│  (`codevira engine install-git-hook`), so locked decisions are    │
+│  enforced from any editor.                                        │
 └───────────────────────────────────────────────────────────────────┘
                             │
                             │  read/write — all writes go through
@@ -80,39 +66,63 @@
                             │  safety + cross-process file locking
                             ↓
 ┌───────────────────────────────────────────────────────────────────┐
-│  YOUR REPO  (committed)                                           │
+│  YOUR PROJECT FOLDER                                              │
 │                                                                   │
-│  .codevira/                                                       │
-│    decisions.jsonl       ← canonical decision log (append-only,   │
-│                            fcntl-locked appends, line-atomic)     │
-│    outcomes.jsonl        ← git-observed kept/reverted             │
-│    sessions.jsonl        ← session events                         │
-│    digest.jsonl          ← slim per-decision (regenerable)        │
-│    manifest.yaml         ← tag/file → id index (regenerable)      │
-│    roadmap.yaml          ← phase tracking (mutation lock-guarded) │
+│  .codevira/               ← source of truth for memory            │
+│    decisions.jsonl       ← decision log (append-only, locked,     │
+│                            line-atomic appends)                   │
+│    outcomes.jsonl        ← git-observed kept/modified/reverted    │
+│    sessions.jsonl        ← session logs                           │
+│    skills.jsonl          ← skill library                          │
+│    roadmap.yaml          ← phase tracking (since 4.3.0 always     │
+│                            here, so it moves with the project)    │
 │    enforcement.yaml      ← per-decision enforcement policy        │
 │    config.yaml           ← project settings                       │
+│    digest.jsonl, manifest.yaml  ← derived, regenerable            │
 │                                                                   │
-│  AGENTS.md                ← auto-generated, 5 KB cap, marker-     │
-│                              bounded (preserves user content)     │
+│  AGENTS.md                ← codevira-managed block, 5 KB cap,     │
+│                             marker-bounded (your own content      │
+│                             outside the markers is preserved)     │
 │                                                                   │
-│  .codevira-cache/        ← gitignored, rebuildable                │
-│    fts5.sqlite           ← BM25 keyword search index              │
-│    hash-cache.db         ← file-hash change detection             │
+│  .codevira-cache/        ← gitignored, rebuildable, per-machine   │
+│    fts5.sqlite           ← FTS5/BM25 index (decisions, skills)    │
+│    working.jsonl, activity.jsonl ← working memory / attention log │
+│    active_sessions.jsonl, enforcer_outcomes.jsonl ← Stop-hook     │
+│                            bookkeeping                            │
+└───────────────────────────────────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────────────┐
+│  YOUR MACHINE   (~/.codevira/, or $CODEVIRA_HOME)                 │
+│    global.db             ← registry of projects on this machine   │
+│    projects/<key>/graph/graph.db   ← code graph (tree-sitter)     │
+│    projects/<key>/graph/fixes.db   ← git fix history              │
+│    projects/<key>/worktrees/<wt-key>/graph/  ← worktree caches    │
+│    daemon/token, logs/   ← shared-daemon token, crash/daemon logs │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
-> Note on the code graph: the spec target is
-> `<project>/.codevira-cache/graph.sqlite`, but v3.0.0 still ships
-> with `indexer/` writing to the centralized location
-> `~/.codevira/projects/<key>/graph/graph.db` and `signals.graph`
-> reading from there via a fallback chain. Functional behavior is
-> correct; the spec/impl reconciliation is a v3.1 follow-up.
+> **Is `.codevira/` committed?** Not by default. `codevira init` stops git
+> from tracking existing memory files, and `codevira doctor`'s
+> `committed_memory` check warns if they are tracked, because committed
+> memory travels to every clone and copy of the repo. A team that wants one
+> shared decision log runs `codevira init --shared` (sets `git_shared: true`;
+> a merge driver reconciles concurrent appends). `digest.jsonl`,
+> `manifest.yaml` and lock files are derived and always git-ignored;
+> `AGENTS.md` stays committed because Codex and Copilot read it without
+> running codevira.
+
+> **Where is the code graph?** `<data dir>/graph/graph.db`, which for a
+> normal install is `~/.codevira/projects/<key>/graph/graph.db` (a linked
+> worktree gets its own directory under the main project's `worktrees/`;
+> an older project that was never centralized can still resolve its data
+> dir to the in-repo `.codevira/`). `.codevira-cache/graph.sqlite` and
+> `hash-cache.db`, named in older versions of this page, are not written by
+> the current code.
 
 ## Concurrent-write safety
 
-Every on-disk write in the product surface goes through one of two
-helpers in `mcp_server/storage/atomic.py`:
+Writes in the product surface are meant to go through the three helpers
+in `mcp_server/storage/atomic.py` (a new write site that bypasses them is a
+review red flag; a full audit of every call site was not re-run for 4.3.0):
 
 | Helper | Use |
 |---|---|
@@ -136,16 +146,16 @@ The append-only paths (`decisions.jsonl`, `outcomes.jsonl`,
 appenders never interleave bytes.
 
 For an adversarial probe of the storage layer (process kill mid-lock,
-corrupt files, symlink traversal, malformed MCP payloads, etc.), see
-`scripts/chaos_smoke.py`. Run with:
+corrupt files, symlink traversal, malformed MCP payloads, read-only
+directories; 8 attack categories), see `scripts/chaos_smoke.py`. Run with:
 
 ```bash
 .venv/bin/python scripts/chaos_smoke.py
 ```
 
-The current commit passes 29 of 29 attacks.
+It prints PASS/FAIL/SKIP per attack. It is not part of the release gates.
 
-## One shared daemon (optional, 4.3.0)
+## One shared daemon (optional, new in 4.3.0)
 
 By default each AI tool session spawns its own stdio server. `codevira daemon` is a single
 long-running process (127.0.0.1 only, Bearer token in `~/.codevira/daemon/token`, Host and Origin
@@ -164,9 +174,13 @@ checked) that serves every session over MCP Streamable HTTP in stateless mode.
 - **Lifecycle**: `daemon install` writes a launchd agent (`KeepAlive` on crash). The daemon
   re-executes itself, same pid, port and token, when the installed package changes on disk
   (`_code_identity`), and keeps `daemon.log` under 10 MB.
-- **Clients**: `codevira setup --daemon` writes per-project HTTP entries (header = project root;
-  the token only in user-level files, 0600) with a backup and a byte-exact `--no-daemon` revert.
-  Claude Code resolves a worktree session to the main checkout's entry, so worktrees need none.
+- **Clients**: `codevira setup --daemon` writes per-project HTTP entries for Claude Code, Cursor,
+  Antigravity and Codex (header = project root; the token only in user-level files, 0600) and a
+  `codevira connect --project <path>` stdio bridge entry for Claude Desktop, with a backup of
+  every file and a `--no-daemon` revert that restores the original bytes when the file is
+  unchanged since. Claude Code resolves a worktree session to the main checkout's entry, so
+  worktrees need none. Once the daemon is set up, `init` and plain `setup` use it for new
+  projects (`--no-daemon` opts out).
 
 ## Git worktrees
 
@@ -181,12 +195,14 @@ projects.
 
 | Layer | Files | Lifetime |
 |---|---|---|
-| **Source of truth** | `.codevira/*.jsonl` + `*.yaml` | Permanent. Committed to git. Survive clones. |
-| **Cache** | `.codevira-cache/*.sqlite` + `*.db` | Rebuildable. Gitignored. Per-machine. `codevira sync` regenerates. |
+| **Source of truth** | `.codevira/*.jsonl` + `roadmap.yaml`, `config.yaml`, `enforcement.yaml` | Permanent. Per-machine unless the repo opted into `init --shared` (see above). |
+| **Derived** | `.codevira/digest.jsonl`, `manifest.yaml`; `AGENTS.md` block | Regenerated from `decisions.jsonl` by `codevira sync` or any write. |
+| **Cache** | `.codevira-cache/` and `~/.codevira/projects/<key>/graph/` | Rebuildable. Gitignored / outside the repo. Per-machine. |
 
-The cache is **always** rebuildable from the source of truth. If a teammate
-clones the repo, `codevira sync` rebuilds the cache in seconds. No one
-ever has to copy a binary blob.
+The cache and derived files are always rebuildable from the source of
+truth: `codevira sync` regenerates the derived files and the FTS5 index, and
+`codevira index` rebuilds the code graph. No one ever has to copy a binary
+blob.
 
 ## Decision write path
 
@@ -213,8 +229,9 @@ mcp_server/storage/decisions_store.py::record()
     │
     └─ 5. agents_md_generator.sync_after_write()
           → regenerates the codevira block in AGENTS.md
-          → preserves any user content outside <!-- codevira:* --> markers
-          → enforces 5 KB cap (drops oldest unlocked if needed)
+          → preserves any user content outside the
+            <!-- codevira:begin ... --> / <!-- codevira:end --> markers
+          → keeps the block within its 5 KB cap
 ```
 
 Same pattern for `supersede_decision`, `set_decision_flag`,
@@ -222,7 +239,7 @@ Same pattern for `supersede_decision`, `set_decision_flag`,
 append-only contract means amendments are appended as new lines that
 reference the original by id; the read path merges them in order.
 
-## Relevance-gated injection (the v2.2.0 token-budget win)
+## Relevance-gated injection
 
 When a user submits a prompt, the `UserPromptSubmit` hook fires:
 
@@ -245,24 +262,27 @@ mcp_server/engine/policies/relevance_inject.py::RelevanceInject.evaluate()
     │   tag_score   = 0.4 per matching tag
     │   file_score  = 0.4 per file match
     │   fts_score   = 0.2 × (0.5^rank)
-    │   weight      = digest.weight (outcome-based: kept=1.0, reverted=0.2, ...)
+    │   weight      = outcome confidence × recency (4.1+); a digest row
+    │                 without a timestamp falls back to its stored weight
     │   total       = (tag + file + fts) × max(weight, 0.1)
     │
     ├─ Filter: drop decisions below min_score (0.10)
     ├─ Cap: top 3 by score (config.inject_max_decisions)
     │
-    ├─ Render block (sorted by ID for cache stability):
-    │     <codevira-context cache_key="<sha256>">
+    ├─ Render block (cache-stable: no timestamps or scores):
+    │     <codevira-context cache_key="<16 hex chars of sha256>">
     │     Prior decisions you may want to consider:
     │
     │     🔒 **D000001** Use bcrypt for password hashing  `auth.py`
+    │         ↳ <short "why", when the decision carries one>
     │     • **D000003** Always use context.Context as first arg  `main.go`
     │
     │     If your current request conflicts with any of these, surface
     │     the conflict to the user before proceeding.
     │     </codevira-context>
     │
-    ├─ Enforce 600-token budget (cut decisions until fits)
+    ├─ Enforce the 600-token budget (stop adding decisions once one
+    │  would not fit)
     │
     └─ Return PolicyVerdict.inject(context=block, metadata={...})
         OR  PolicyVerdict.allow() (off-topic → 0 tokens)
@@ -272,58 +292,42 @@ The deterministic byte output (sorted IDs, no timestamps) makes the
 injected block identical across identical inputs → Anthropic's prompt
 cache hits on repeat prompts → free tokens on subsequent calls.
 
-## What stays unchanged from v2.1.x
+## Code graph and indexing
 
-These survived the v2.2.0 surgery untouched:
+- **Parsing** (`indexer/`): Python uses stdlib `ast`; TypeScript, JavaScript,
+  Go and Rust use tree-sitter grammars (`pyproject.toml` dependencies). Other
+  languages are not parsed; agents Read those files directly.
+- **Store**: SQLite `graph.db` (see "Where is the code graph?" above).
+  `get_impact`, `query_graph` and `get_node` read it.
+- **Incremental reindex (4.3.0)**: the file watcher re-parses only changed
+  files and applies the result in one transaction; reindexes are serialized
+  across processes by a file lock. Worktrees and nested checkouts are not
+  indexed (`indexer/exclusions.py`).
 
-- **Code graph layer** (`indexer/sqlite_graph.py`, `indexer/imports.py`,
-  `indexer/graph_generator.py`) — tree-sitter parsing + SQLite graph.
-  `get_impact`, `query_graph`, `get_node`, etc. work exactly the same.
-  (`imports.py` was `chunker.py` until 4.0.1: the chunking half only ever fed
-  ChromaDB embeddings, so v2.2.0's removal left it unreachable. Only the import
-  extraction was ever wired to the graph.)
-- **PreToolUse enforcement** (`mcp_server/engine/policies/decision_lock.py`) —
-  do_not_revert decisions still hard-block matching edits.
-- **Anti-regression, blast-radius, relevance-inject, token-budget,
-  post-edit-refresh, prompt-capture, session-log-enforcer policies** —
-  the 8 that register (scope-contract, intent-inference, ai-promotion,
-  live-style were removed in the 2026-05-22 surface-cut audit).
-- **Setup wizard** (`mcp_server/setup_wizard.py`) — still configures
-  8 IDEs in one command.
-- **Per-IDE hook scripts** (`~/.claude/hooks/codevira-*.sh`) — unchanged.
-- **Pillar 3 discipline scaffold** — 4 skills, gauntlet, smoke harness,
-  hooks all still apply.
+## Other modules worth knowing
 
-## The lean numbers (verified)
-
-| Measurement | v2.1.2 | v2.2.0 |
-|---|---|---|
-| Pipx install size | ~450 MB | **~66 MB** |
-| MCP server cold-start time | 1-3s | **~0.6s** (no torch to load; warm tool calls ~2ms) |
-| Per-project disk (active project) | 40-80 MB | **~1-2 MB** |
-| Worst-case disk explosion (v2.1.2 HNSW) | up to 64 GB | **structurally impossible** |
-| ChromaDB / sentence-transformers / torch | required | **gone** |
-| Tree-sitter grammars | 17 langs, 351 MB | **4 langs, ~5 MB** (TS/JS/Go/Rust; Python uses stdlib `ast`). Long-tail grammars dropped — agents Read those files directly |
-
-## Comparison with alternative tools (2026)
-
-| Need | Best tool |
+| Module | Role |
 |---|---|
-| Memory layer with great recall | **agentmemory** (15.5K stars, 95.2% R@5) |
-| Managed cloud memory | **mem0** |
-| Spec-driven workflow scaffolding | **GitHub Spec Kit** / **momentum** |
-| Open standard instruction file | **AGENTS.md** (Linux Foundation) |
-| **AI refuses changes violating team decisions** | **codevira** (uncontested) |
-| **Blast-radius warning before refactor** | **codevira** (uncontested) |
-| **Decisions versioned in repo, enforced at tool-call** | **codevira** (uncontested) |
+| `mcp_server/setup_wizard.py`, `ide_inject.py`, `register_all.py`, `setup_daemon.py` | `codevira setup` / `init`: detect AI tools and write their MCP config (stdio entries, or daemon entries with `--daemon`) |
+| `mcp_server/engine/` | Policies, event model, and the Claude Code / Antigravity / git wiring |
+| `mcp_server/doctor.py` | `codevira doctor` health checks |
+| `mcp_server/memory_undo.py`, `cli_memory.py` | `codevira memory snapshot / list / undo` for `.codevira/` |
+| `mcp_server/storage/` | Everything that touches `.codevira/`: decisions, skills, working memory, atomic writes, id repair |
 
-Codevira plays in the **enforcement-layer** space, not the
-memory-layer race. Every memory competitor is RECALL-only; codevira's
-hooks are the only ones that physically BLOCK tool calls.
+## Sizing
+
+Concrete sizes and start-up times depend on the machine and project and are
+not tracked here. Two structural facts hold: there is no embedding model or
+vector database (decision search is SQLite FTS5 keyword/BM25 search), and only
+four non-Python tree-sitter grammars are installed. Run `pipx runpip codevira
+list` or `du -sh ~/.codevira` to measure your own install.
 
 ## Where to read next
 
-- [`docs/plans/v2.2.0.md`](plans/v2.2.0.md) — full architectural plan
-  (~960 lines, every design decision documented).
-- [`CHANGELOG.md`](../CHANGELOG.md) — `## [2.2.0]` for the user-visible diff.
-- [`docs/troubleshooting/`](troubleshooting/) — common issues + recovery.
+- [`docs/plans/v2.2.0.md`](plans/v2.2.0.md): the plan behind the lean (no
+  vector database) design. Historical; the 2.2.0 numbers in it are not
+  re-measured on 4.3.0.
+- [`CHANGELOG.md`](../CHANGELOG.md): the user-visible diff per release.
+- [`docs/troubleshooting/`](troubleshooting/): common issues and recovery.
+- [`docs/vs-other-memory-tools.md`](vs-other-memory-tools.md): how codevira
+  compares with other memory tools.

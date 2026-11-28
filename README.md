@@ -31,7 +31,7 @@ you've made and *why*. What one tool learns, all of them know — and a decision
 them can silently undo:** codevira refuses the edit in Claude Code and the commit in any editor.
 
 ```bash
-pipx install codevira              # ~80 MB venv, no ML deps, no vectors
+pipx install codevira              # ~70 MB venv, no ML deps, no vectors
 cd ~/Projects/my-project
 codevira init                      # opt this project in
 codevira setup                     # wire it into the AI tools on this machine
@@ -176,7 +176,7 @@ returns its full reasoning. A decision recorded in one tool is visible to every 
 ## Quick Start
 
 ```bash
-# 1. Install (~80 MB venv, no ML deps)
+# 1. Install (~70 MB venv, no ML deps)
 pipx install codevira
 
 # 2. Opt this project in (writes .codevira/, AGENTS.md, .gitignore)

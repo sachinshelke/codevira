@@ -127,8 +127,8 @@ _REMOVED_IN_4_0 = {
     "spatial_heat": "get_impact(file_path)",
     "spatial_neighborhood": "get_impact(file_path)",
     "spatial_affordances": "get_impact(file_path)",
-    "distill_preferences": "get_session_context(); its `style` panel carries these",
-    "search_preferences": "get_session_context(); its `style` panel carries these",
+    "distill_preferences": "removed with the preferences subsystem; no replacement",
+    "search_preferences": "removed with the preferences subsystem; no replacement",
     "get_code": "read the file directly; measured zero calls in 2.5 months",
     "get_signature": "read the file directly; measured zero calls in 2.5 months",
 }

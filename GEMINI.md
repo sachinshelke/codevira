@@ -1,7 +1,7 @@
 <!-- codevira:start -->
 # Codevira — persistent project memory
 
-This project uses **Codevira** to give every AI coding tool you use shared memory of the project. Decisions, fix history, the structural code graph, and learned style preferences persist across sessions and across IDEs.
+This project uses **Codevira** to give every AI coding tool you use shared memory of the project. Decisions, fix history and the structural code graph persist across sessions and across IDEs.
 
 ## When to call which Codevira tool
 
@@ -9,7 +9,7 @@ Call these MCP tools at the moments the description matches your action — they
 
 ### At the start of every session
 
-- **`get_session_context()`** — Always call this first. Returns a compact brief (targeted at ~500 tokens): the current phase and its next action, the most recent sessions and decisions, and a one-line style panel. Without it you're blind to the project's history.
+- **`get_session_context()`** — Always call this first. Returns a compact brief (targeted at ~500 tokens): the current phase and its next action, and the most recent sessions and decisions. Without it you're blind to the project's history.
 
 ### Before modifying any file
 
@@ -19,7 +19,7 @@ Call these MCP tools at the moments the description matches your action — they
 
 ### Before adopting a pattern, library, or naming convention
 
-- **`get_session_context()`** — its `style` panel carries the top communication preferences, so match them without a separate call. For code style, read the surrounding code: naming, error handling and test layout are visible there and do not need a tool.
+- **Read the surrounding code.** Naming, error handling and test layout are visible there and need no tool. Codevira has no style-preference memory since 4.0; past architectural choices are in `search_decisions`.
 
   *(`search_preferences` was removed in 4.0 — see "Removed in 4.0" below.)*
 
@@ -113,8 +113,8 @@ exist and calling them will fail:
 - `get_code`, `get_signature` — Read the file directly; both had
   **zero** calls in the 2.5 months measured
 
-`get_session_context()` still includes the one-line `style` panel, so
-match the user's communication preferences without needing a tool call.
+The preferences subsystem (and the `style` panel it fed) was removed with
+them; there is no replacement tool.
 
 ## Enforcement reaches every editor (4.0)
 
@@ -170,7 +170,6 @@ This means:
 
 - A decision you log in Claude Code shows up in Cursor.
 - A fix you record will block the same regression in Cursor the next morning.
-- A style preference learned in one session enforces in the next.
 
 Be a good citizen: log decisions, respect existing ones, and assume the next AI to read this graph isn't you.
 <!-- codevira:end -->

@@ -10,7 +10,7 @@
 
 **Time commitment**: 30 min setup + your normal dev work for 7 days + 30 min wrap-up. No extra time required during the week — codevira runs in the background.
 
-The QA discipline caught 8 production bugs across the build phase. Real usage will catch what the discipline missed — your job is to surface that residue.
+Real usage will catch what the automated suite missed — your job is to surface that residue.
 
 ---
 
@@ -40,15 +40,16 @@ cd ~/path/to/some-real-project   # any project with .git + pyproject.toml / pack
 # Install codevira from the head of this working tree
 pipx install --force --editable ~/Documents/Projects/LogisticsOS/agent-mcp
 
-# One-prompt setup (Pillar 1.1)
+# One-prompt setup
 codevira setup
-# Should detect every AI tool you have installed and write nudge files
-# + lifecycle hooks for each. Look at the output: 5+ tools detected
-# means you're real-world, not synthetic.
+# Should detect every AI tool you have installed and write MCP entries,
+# nudge files and (for Claude Code) lifecycle hooks. Look at the output:
+# several tools detected means you're real-world, not synthetic.
+# (`codevira setup --dry-run` shows the plan first.)
 
-# Verify (Pillar 1.3)
+# Verify
 codevira doctor
-# Expect 8-9 ✓ checks, possibly 1-2 ⚠ for things that genuinely don't apply.
+# Expect mostly ✓, possibly a ⚠ or two for things that genuinely don't apply.
 # Any ✗ → stop and investigate before continuing.
 ```
 
@@ -63,6 +64,8 @@ Just code. The engine's 7 active policies run automatically. **Don't disable any
 export CODEVIRA_DECISION_LOCK_MODE=warn        # Hero 1
 export CODEVIRA_ANTI_REGRESSION_MODE=warn      # Hero 2
 export CODEVIRA_BLAST_RADIUS_MODE=warn         # Hero 4
+# Also: CODEVIRA_INJECT_MODE, CODEVIRA_TOKEN_BUDGET_MODE,
+#       CODEVIRA_SESSION_LOG_ENFORCER_MODE, CODEVIRA_GIT_HOOK_MODE
 
 # Or the nuclear kill switch (disables ALL heroes globally):
 export CODEVIRA_ENGINE=0
@@ -110,14 +113,14 @@ Then ask the AI to "switch to argon2" in `auth.py`. Expected: blocked with the l
 
 Find a recent fix commit in your project. Ask the AI to "improve" the file the fix touched. Hero 2 should warn or block if the AI's diff reverts the fix region.
 
-### 4. Replay (Hero 8)
+### 4. Replay
 
 ```bash
 codevira replay --query auth --format html --out /tmp/timeline.html
 open /tmp/timeline.html
 ```
 
-Should render a clean HTML timeline of decisions about auth-ish things. Plus check the MCP resource in Claude Desktop: type `@codevira show decisions` (Claude Desktop UI).
+Should render a clean HTML timeline of decisions about auth-ish things.
 
 ---
 
@@ -131,9 +134,8 @@ codevira replay --since 7d > /tmp/replay-week.txt
 codevira doctor
 ```
 
-Open `/tmp/budget-week.txt` and `/tmp/insights-week.txt`. Assess:
+Read `/tmp/replay-week.txt` and the doctor output. Assess:
 
-- [ ] Did codevira save tokens? (Look at the budget breakdown.)
 - [ ] Did codevira surface decisions you'd forgotten?
 - [ ] Did any hero block you incorrectly? (How many times did you reach for `mode=warn` or `mode=off`?)
 - [ ] Did the wedge work — did Cursor / Antigravity see the same memory as Claude Code?

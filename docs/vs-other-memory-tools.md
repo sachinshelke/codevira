@@ -1,101 +1,87 @@
 # Codevira vs other AI memory tools
 
-Honest comparison vs the agent-memory tools shipping in 2026. Not marketing — for users picking one tool, sized to fit on one HN comment.
+A short, honest comparison for someone choosing a memory tool. Everything said
+about codevira is checked against the code in this repository (version 4.3.0).
+Statements about other tools are deliberately limited to what their own
+projects say they are (see Sources) and may be out of date: we have not
+re-tested them, we publish no benchmark numbers for them, and you should read
+their docs before deciding.
 
 ## TL;DR
 
-**Pick codevira if you**: code with AI agents, switch between Claude Code / Cursor / Antigravity on the same project, want decision protection (`do_not_revert`) + outcome scoring, and want it all local-first with no signup.
+**Pick codevira if you**: code with AI agents, switch between tools (Claude Code, Cursor, Antigravity, Codex) on the same project, want locked decisions that block edits which undo them, and want everything local with no account.
 
-**Pick something else if you**: need cross-process memory across machines (Mem0 cloud), need temporal knowledge graphs at enterprise scale (Zep), or want the highest LongMemEval benchmark score (MemPalace).
+**Look elsewhere if you**: need memory that is not about code, need a managed cloud service, or need memory shared live across machines (see "When NOT to use codevira").
 
-## The matrix
+## What codevira is
 
-| Tool | Pitch | Coverage | Local-first | Decision protection | Cross-tool memory per project | LongMemEval |
-|---|---|---|---|---|---|---|
-| **codevira** | One memory layer for every AI coding tool | 7+ tier-1 IDEs, AGENTS.md fallback for any MCP client | ✅ MIT, no signup | ✅ `do_not_revert` + 8 hero policies | ✅ **the wedge** | not benchmarked (coding-specific data) |
-| Mem0 | General agent memory (managed cloud + OSS) | Cloud SDK; user wires up | ⚠ self-host OSS or cloud | ❌ | ❌ (cross-session, not cross-tool) | published |
-| claude-mem | Auto-captures Claude Code sessions | **Claude Code only** | ✅ | ❌ | ❌ (single-tool) | not published |
-| MemPalace | 96.6% LongMemEval, 28 MCP tools | Mostly Claude Code | ⚠ local but heavy | ❌ | ❌ | **96.6%** (state-of-art) |
-| MemClaw / MemoClaw | Per-workspace isolated memory | Claude Code | ✅ | ❌ | ⚠ per-workspace, not per-project-cross-tool | not published |
-| Zep | Enterprise temporal knowledge graph | SDK | ⚠ self-host or cloud | ❌ | ❌ | published |
-| Väinämöinen | Filesystem markdown, zero deps | Claude Code | ✅ | ❌ | ❌ | not published |
-| memsearch (Zilliz) | Markdown + Milvus | SDK | ⚠ requires Milvus | ❌ | ❌ | not published |
+| Property | Codevira 4.3.0 |
+|---|---|
+| Scope | Per project. Each project has its own decisions, roadmap, sessions and code graph. |
+| Tools served | Any MCP client. `codevira setup` writes MCP entries for the tools it detects (Claude Code, Claude Desktop, Cursor, Antigravity; `--ide` lists the choices) and, with the shared daemon, Codex. It also writes nudge files (`AGENTS.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.cursor/rules/codevira.mdc`). |
+| Storage | Local files: JSONL and YAML under `<project>/.codevira/`, SQLite caches. Per-machine by default; `codevira init --shared` commits them for a team. |
+| Network | None except an optional PyPI version check (`mcp_server/egress.py`, host allowlist `pypi.org`). `CODEVIRA_NO_NETWORK=1` turns it off. |
+| License | MIT; no account, API key or signup. |
+| MCP tools | 36 |
+| Benchmarks | None published. Codevira is not benchmarked on conversational-memory suites such as LongMemEval. |
 
-## What codevira does that nothing else does
+## What codevira is built around
 
-### 1. Per-project memory across **every** AI tool
+### 1. One project memory shared by every AI tool
 
-The wedge. You're working on Project A. You open Claude Code, ask "what did I decide about retries last week?" Then close Claude Code, open Cursor on the same project, ask the same question — **same answer**. Switch to Antigravity — same answer.
-
-Then open Project B. Different memory.
-
-This isn't "universal memory across all your projects" — that's a different (lesser) thing. Each project has its own context, decisions, roadmap, graph. Each AI tool you use sees that one project's memory.
-
-claude-mem nails this for Claude Code specifically, and nothing else. Mem0 has cross-session memory but not cross-tool. **Codevira's wedge is per-project, multi-tool.**
+You decide something in Claude Code, then ask the same question in Cursor on the
+same project: both read the same decision log. Project B has separate memory.
+By default one stdio server serves all projects (it resolves the project from the
+client's workspace roots); the opt-in shared daemon
+(`codevira daemon install`, `codevira setup --daemon`) serves every agent and
+project from one local process.
 
 ### 2. Decision protection (`do_not_revert`)
 
-Hero 1 (Decision Lock): mark a decision as locked, and codevira refuses any AI edit that would undo it. Comes with a searchable decision log.
+Mark a decision as locked and the Decision Lock policy checks edits (Claude Code
+hook) and commits (the git pre-commit hook from `codevira engine install-git-hook`)
+against it. `--no-verify` on a commit overrides a single commit. Locked-decision
+checks can also run over a commit range in CI.
 
-> "Last week you debugged a retry policy for 3 hours. Today's AI session refactors it to a simpler version because it has no idea why the complexity exists."
-
-Codevira blocks that with a clear message + the original reasoning. **No other tool in this matrix has this.**
-
-### 3. AI guardians (8 of them)
-
-Beyond `do_not_revert`, codevira intercepts every AI tool call with 8 policies that work as a single engine:
+### 3. Seven policies on one engine
 
 | Trigger | Policy |
 |---|---|
-| Before Edit | Decision Lock, Anti-Regression Memory, Blast-Radius Veto |
-| User submits a prompt | Relevance Inject (surfaces ≤3 relevant past decisions, or 0 tokens off-topic), Prompt Capture (records sanitized prompts for preference distillation) |
-| After Edit | Post-Edit Graph Refresh (keeps the code graph fresh) |
-| Stop | Token Budget logged, Session-Log Enforcer (nudges `write_session_log` when commits shipped without one) |
+| Before an edit | Decision Lock, Anti-Regression (blocks re-introducing a bug recorded as fixed), Blast-Radius Veto |
+| User submits a prompt | Relevance Inject (adds at most 3 relevant past decisions to the prompt) |
+| After an edit | Post-Edit Graph Refresh |
+| Stop | Token Budget (logged), Session-Log Enforcer (refuses the stop if commits shipped without a `write_session_log`) |
 
-This is the "active guardian" model. Claude-mem captures sessions. Mem0 retrieves. Codevira **intervenes**.
+Hooks are installed for Claude Code; other editors get the decision checks
+through the git hook.
 
-### 4. Token-efficient by design
+### 4. Small, summary-first tool replies
 
-`get_session_context()` is a single ~500-800 token call that catches any AI agent up. Tools return summaries by default; opt-in to full data. MemPalace returns 4-8K tokens of context per call by comparison.
+Tools return summaries by default and full data with `full=true`.
+`get_session_context()` returns a short brief (current focus, recent decisions,
+top open items).
 
-### 5. Local-first, MIT, no signup
+### 5. Local-first
 
-No cloud account. No API key. No data leaves your machine. Mem0's cloud has signup. Zep is enterprise-positioned. Codevira is `pipx install codevira && codevira setup` — two commands, two minutes.
+No cloud account, and no data leaves the machine apart from the PyPI version
+check above. Install: `pipx install codevira`, then `codevira setup`.
 
-## What other tools do better
+## What other tools may do better
 
-Honest:
-
-- **MemPalace** has higher LongMemEval scores. Their 28 MCP tools are more capable for general agent memory. If you want maximum benchmark performance regardless of token cost, pick MemPalace.
-- **Mem0** has a polished managed service if you want zero local setup.
-- **Zep** has enterprise-grade temporal reasoning if you're at a company that needs that.
-- **claude-mem** has the most mature Claude-Code-specific session capture.
-
-## Choosing
-
-```
-Want decision protection + anti-regression?         → codevira
-Need it to work across Claude/Cursor?   → codevira
-Want max LongMemEval score?                      → MemPalace
-Need cloud + non-coding memory?                  → Mem0
-Need enterprise temporal graph?                  → Zep
-Only use Claude Code, want zero-config capture?  → claude-mem (or codevira)
-```
+- Managed cloud services (for example Mem0, Zep) exist if you want zero local setup or non-coding memory. Check their docs.
+- Tools that publish conversational-memory benchmark scores (for example MemPalace, on its project page) may suit you if that is your metric; codevira publishes none.
+- A tool built for one editor may integrate more deeply with that editor than a cross-tool layer can.
 
 ## When NOT to use codevira
 
-Be honest about this. Codevira is **not** the right fit if:
+- You need live memory shared across machines. Codevira has no sync service. You can move a setup with `codevira export setup` and `codevira import`, or share one decision log through git with `codevira init --shared`.
+- You are not coding. The tools (graph, decisions, blast radius) are coding-specific.
+- You want a managed service. Codevira is local-first software, not SaaS.
+- You use one AI tool forever. The cross-tool layer is the point; with one tool a tool-specific memory may be simpler.
 
-- You need cross-machine memory (your laptop + your colleague's laptop seeing the same memory). Codevira is single-machine.
-- You're not coding — codevira's tools are coding-specific (graph, decisions, blast-radius). For general-purpose AI memory pick Mem0 or LangMem.
-- You want a managed service. Codevira is local-first, no SaaS.
-- You only use one AI tool and one IDE forever. The cross-tool wedge is the value-prop; if you don't switch tools, claude-mem (Claude Code) is simpler.
+## Maturity
 
-## Star history disclosure
-
-Codevira is **early** (early-stage, v3.7.0). Mem0, MemPalace, Zep are weeks-to-months ahead in user base. The trade-off: codevira ships features the others don't (decision protection, anti-regression, cross-tool wedge) at the cost of less polish + smaller community.
-
-If you try codevira and hit a bug, file it on GitHub. Response time is hours, not days.
+Codevira is a young project with a small community. If you hit a bug, file it on GitHub.
 
 ## Sources
 
@@ -104,5 +90,4 @@ If you try codevira and hit a bug, file it on GitHub. Response time is hours, no
 - [claude-mem](https://github.com/thedotmack/claude-mem)
 - [Mem0](https://mem0.ai)
 - [Zep](https://www.getzep.com)
-- [MemPalace](https://github.com/mempalace/mempalace) (assumed handle; check)
-- [AGENTS.md spec](https://agents.md/) — the Linux Foundation cross-tool standard codevira's tier-2 fallback uses
+- [AGENTS.md spec](https://agents.md/)

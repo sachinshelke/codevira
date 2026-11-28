@@ -106,20 +106,22 @@ cd /path/to/agent-mcp
 rm -rf dist/ build/ *.egg-info
 python3 -m build
 
-# 2. Upload via HTTPS
+# 2. Upload via HTTPS (VERSION = the version you just built, e.g. 4.3.0)
+VERSION=4.3.0
 TWINE_USERNAME=testuser TWINE_PASSWORD=testpass twine upload \
   --repository-url https://localhost:8443 \
   --cert ~/.codevira-local-pypi/certs/cert.pem \
-  dist/codevira-1.8.0-py3-none-any.whl \
-  dist/codevira-1.8.0.tar.gz
+  dist/codevira-$VERSION-py3-none-any.whl \
+  dist/codevira-$VERSION.tar.gz
 ```
 
 ## Install from the local registry
 
 ```bash
 pipx uninstall codevira  # remove any previous install
+VERSION=4.3.0  # the version you uploaded
 
-pipx install codevira==1.8.0 \
+pipx install codevira==$VERSION \
   --python python3.11 \
   --index-url "https://testuser:testpass@localhost:8443/simple/" \
   --pip-args="--trusted-host localhost --cert $HOME/.codevira-local-pypi/certs/cert.pem"
@@ -160,12 +162,13 @@ rm -rf ~/.codevira-local-pypi
   8443:443` mapping. The container-side port stays `443` (inside nginx).
 
 - **Adding `codevira` to an IDE/app that requires HTTPS.** Most MCP clients
-  (Claude Code, Cursor, Windsurf, Antigravity) use **stdio transport by
+  (Claude Code, Cursor, Antigravity) use **stdio transport by
   default**, not HTTPS — stdio needs no URL at all, just the `codevira`
   binary path. `codevira setup` sets this up for you. HTTPS transport
-  is only needed for the preview `codevira serve --https` multi-project
-  server mode (see v1.7 HTTPS-preview docs). If your client is asking for
-  an HTTPS URL, that's the serve path — different from this local-PyPI
+  is only needed for the preview `codevira serve --https` single-project
+  server (the opt-in shared daemon, `codevira daemon`, is plain HTTP on
+  127.0.0.1 and is set up by `codevira setup --daemon`). If your client is
+  asking for an HTTPS URL, that's the serve path — different from this local-PyPI
   guide, which covers **package distribution**.
 
 ---

@@ -6,13 +6,13 @@
 
 ### What is Codevira in one line?
 
-A persistent memory layer for AI coding agents — so Claude Code, Cursor, and Antigravity all share the same project context, decisions, and history on your local machine.
+A persistent memory layer for AI coding agents — so Claude Code, Cursor, Antigravity (and Codex) all share the same project context, decisions, and history on your local machine.
 
 ### Who is this for?
 
 **Solo developers** working on local projects with AI coding tools. If you switch between AI agents (Claude Code in the morning, Cursor for autocomplete, Antigravity to test), Codevira makes them all share one memory of your project.
 
-**Local-first, and team-safe as of v3.7.0.** The decision log lives in the committed in-repo `.codevira/` (git-diffable, team-shareable); only the cross-project `global.db` + rebuildable caches sit under `~/.codevira/`. Two engineers can share one repo without silently losing decisions on merge — `codevira init` installs a deterministic git merge driver for the decision log, and `codevira repair-ids` fixes an already-merged store.
+**Local-first, and team-safe when you opt in.** The decision log lives in `<project>/.codevira/` as plain JSONL. By default it is **per-machine** (`codevira init` adds `.codevira/` to `.gitignore`); `codevira init --shared` keeps it committed so teammates on the same repo share one log. Two engineers can then share one repo without silently losing decisions on merge: `codevira init` installs a deterministic git merge driver for the decision log, and `codevira repair-ids` fixes an already-merged store. The cross-project `global.db`, the code graph and other rebuildable caches sit under `~/.codevira/`.
 
 ### I'm on v1.x — should I upgrade to 2.0?
 
@@ -25,7 +25,7 @@ safely. The upgrade is `pipx install --upgrade codevira`.
 
 The biggest reason to upgrade: 2.0 introduces the **active guardian
 engine** — codevira now intercepts every AI tool call and can block /
-warn / inject context (8 engine policies). Pre-2.0 was passive: the AI
+warn / inject context (7 engine policies today). Pre-2.0 was passive: the AI
 looked things up only when it remembered to. Post-2.0 is active: codevira
 surfaces relevant prior decisions, blocks reverts of `do_not_revert`
 items, etc.
@@ -43,7 +43,7 @@ of codevira works identically to v1.x.
 
 ### Does Codevira send my code anywhere?
 
-No. Everything runs locally. The context graph is a SQLite database in `~/.codevira/`, and decisions live in `<repo>/.codevira/decisions.jsonl`. Decision search is pure keyword/BM25 (FTS5) — no embeddings, no model download, nothing to phone home about. Session logs, decisions, skills — all local. Your code never leaves your machine.
+No. Everything runs locally. The context graph is a SQLite database under `~/.codevira/projects/<key>/graph/`, and decisions live in `<repo>/.codevira/decisions.jsonl`. Decision search is pure keyword/BM25 (FTS5) — no embeddings, no model download. Session logs, decisions, skills — all local. The only outbound connection codevira can make is an advisory version check against `pypi.org` that sends none of your code or decisions (`mcp_server/egress.py`); turn it off with `CODEVIRA_NO_NETWORK=1`. See [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -59,7 +59,16 @@ pipx install codevira
 pip install codevira
 ```
 
-The full toolkit installs out of the box — no ML stack, no embedding model, no download on first use. Codevira ships with no vectors and no machine-learning dependencies, so the production install stays small (~66 MB pipx venv) and there's no model to load — warm tool calls return in ~2 ms and the server cold-starts in well under a second. A typical project's memory is ~1–2 MB on disk.
+The full toolkit installs out of the box — no ML stack, no embedding model, no download on first use. Codevira ships with no vectors and no machine-learning dependencies, so the install stays small and there's no model to load.
+
+Then, once, in each project you want tracked:
+
+```bash
+cd your-project
+codevira init       # opt-in for this project; writes .codevira/, AGENTS.md and the MCP entries
+```
+
+(`codevira setup` configures every detected AI tool in one pass.)
 
 ### Do I need to run `codevira init` for every project?
 
@@ -76,22 +85,22 @@ No. Run `codevira init` once when you first set up a project. After that:
 
 ### Does codevira use embeddings or semantic search?
 
-No — not in the default install, and that's deliberate. Decision search is pure keyword/BM25 ranking via SQLite FTS5 (`search_decisions(query)`). There are no vectors, no `sentence-transformers`, no ChromaDB, and nothing to download on first use. That's why a project's memory is ~1–2 MB, the production install is ~66 MB, and warm tool calls return in ~2 ms (no model to load).
+No — not in the default install, and that's deliberate. Decision search is pure keyword/BM25 ranking via SQLite FTS5 (`search_decisions(query)`). There are no vectors, no `sentence-transformers`, no ChromaDB, and nothing to download on first use. That keeps the install small and startup quick (no model to load).
 
-An opt-in, off-by-default `[semantic]` path is on the roadmap for users who want vector recall on top of keyword search, but it does not ship in the default install — everything above works with zero ML dependencies.
+An opt-in, off-by-default `[semantic]` path is listed as deferred in the roadmap for users who want vector recall on top of keyword search, but it does not ship in the default install — everything above works with zero ML dependencies.
 
 ### Does this work with non-Python projects?
 
 Yes — with an honest split between two axes:
 
-- **Full code intelligence** (code graph, blast-radius, `get_signature`, `get_code`): Python (stdlib `ast`) plus TypeScript, TSX, JavaScript, JSX, Go, and Rust (bundled tree-sitter grammars).
-- **Language-agnostic memory** (decision capture + search, cross-IDE `AGENTS.md`, roadmap, sessions, skills, preferences): works for **any** language. For a language outside the code-graph set, the graph/symbol tools don't apply — the AI just `Read`s the file directly — but all of codevira's decision memory and enforcement still work.
+- **Full code intelligence** (code graph, blast radius, call graph via `get_node`, `get_impact`, `query_graph`): Python (stdlib `ast`) plus TypeScript, TSX, JavaScript, JSX, Go, and Rust (bundled tree-sitter grammars).
+- **Language-agnostic memory** (decision capture + search, cross-IDE `AGENTS.md`, roadmap, sessions, skills): works for **any** language. For a language outside the code-graph set, the graph/symbol tools don't apply — the AI just `Read`s the file directly — but all of codevira's decision memory and enforcement still work.
 
 So a Java, Ruby, or C# project gets the full cross-IDE decision memory and enforcement; it just doesn't get the tree-sitter code graph. `codevira init` auto-detects the language from project markers (`Cargo.toml`, `go.mod`, `tsconfig.json`, `pyproject.toml`, `package.json`, etc.) for the memory layer regardless.
 
 ### Can I use Codevira on a monorepo?
 
-Yes. As of v1.5, `codevira init` scans your project tree and automatically detects all directories containing source files. For a typical monorepo:
+Yes. `codevira init` scans your project tree and automatically detects all directories containing source files. For a typical monorepo:
 
 ```
 detected: apps, packages, libs, scripts
@@ -106,15 +115,13 @@ Or edit `.codevira/config.yaml` after init.
 
 ### Do I need a GitHub account or any external service?
 
-No. Codevira runs entirely locally. The context graph is a SQLite database, session logs and decisions are local files, and decision search is keyword-only (FTS5 — no external service, no model). Nothing is sent anywhere.
+No. Codevira runs entirely locally. The context graph is a SQLite database, session logs and decisions are local files, and decision search is keyword-only (FTS5 — no external service, no model). The only network call is the optional PyPI version check (see above).
 
-The only file outside your project is `~/.codevira/global.db` — a local SQLite database for cross-project intelligence.
+Outside your project, codevira keeps its own data under `~/.codevira/`: `global.db` (the registry of projects it tracks), per-project code graphs, logs and backups.
 
 ### How does cross-project memory work?
 
-When you use Codevira on multiple projects, learned preferences and rules are synced to `~/.codevira/global.db`. When you initialize a new project, it imports relevant intelligence from your other projects — so new projects benefit from day one.
-
-This happens automatically. No configuration needed.
+Each project's memory (decisions, roadmap, sessions, skills) is separate. What is shared across projects is the registry in `~/.codevira/global.db` (which projects exist on this machine; `codevira projects` lists them). Earlier versions also synced learned preferences and rules between projects; those features were removed in 3.0.0 and 4.0. Memory from one project is not shown in another.
 
 ### How do I back up Codevira's memory or move it to a new machine?
 
@@ -133,9 +140,9 @@ codevira init   # re-register IDE hooks, rebuild the index
 
 If you prefer the manual route (or are on < 3.3.0), Codevira's state splits into three tiers, and only one of them needs deliberate care:
 
-**1. `.codevira/` — the canonical project memory** (decisions, sessions, outcomes, skills, reflections, archived working memory, config). By default this is committed to your repo — `codevira init` only gitignores the cache and warns if your `.gitignore` blocks `.codevira/`. If it's committed, `git clone` on the new machine carries the memory automatically.
+**1. `.codevira/` — the canonical project memory** (decisions, sessions, outcomes, skills, roadmap, archived working memory, config). By default this is per-machine: `codevira init` adds `.codevira/` to `.gitignore`. If you ran `codevira init --shared`, it is committed and `git clone` on the new machine carries the memory automatically.
 
-If your project gitignores `.codevira/` (some teams prefer per-developer memory), git won't carry it. Copy the `.codevira/` directory across — the JSONL files in it ARE the canonical store, so a plain directory copy (or tarball) is a complete backup:
+Otherwise git won't carry it. Copy the `.codevira/` directory across — the JSONL files in it ARE the canonical store, so a plain directory copy (or tarball) is a complete backup:
 
 ```bash
 tar -czf codevira-backup.tar.gz .codevira/
@@ -149,7 +156,7 @@ tar -czf codevira-backup.tar.gz .codevira/
 codevira working commit <session_id>
 ```
 
-**3. `~/.codevira/global.db` — cross-project intelligence.** Lives in your home directory, not the repo. Copy `~/.codevira/` to the new machine if you want learned preferences and rules from your other projects to carry over; otherwise it rebuilds gradually as you use Codevira on each project.
+**3. `~/.codevira/` — global state.** `global.db` (project registry), code graphs, logs, backups. Not part of the project memory; it rebuilds as you run `codevira init` and use codevira on each project, so you normally don't copy it.
 
 On the new machine: install Codevira, run `codevira init` (or the setup wizard) in each project to re-register the MCP server and IDE hooks, and pull/copy the memory as above. The SQLite graph index rebuilds from source — it doesn't need to be copied.
 
@@ -186,15 +193,15 @@ codevira daemon install                 # macOS: start at login, restart on cras
 codevira setup --daemon --all-projects  # point every registered project's AI tools at it
 ```
 
-The daemon listens on 127.0.0.1 only and needs the token in `~/.codevira/daemon/token`. Each AI
+The daemon listens on 127.0.0.1 only, refuses any Host or Origin that is not localhost, and needs the token in `~/.codevira/daemon/token` (see [SECURITY.md](SECURITY.md)). Each AI
 tool's entry names its project (`X-Codevira-Project` header, written for you), and every call
 carries it, so memory lands in the right project; a call that names none is refused and writes
 nothing. Claude Code, Cursor, Antigravity and Codex talk to it over HTTP; Claude Desktop, which
 only runs commands, goes through `codevira connect --project <path>`. Worktrees use their main
 project's entry. `codevira setup --no-daemon` restores a project's previous config exactly.
 
-**`codevira serve`** is the older single-project HTTP server (one project per process); the
-shared daemon replaces it for multi-project use.
+**`codevira serve`** is the older single-project HTTP/HTTPS preview server (one project per process, default port 7007); the
+shared daemon is the way to serve several projects from one process.
 
 ### How do I configure Claude Desktop specifically?
 
@@ -221,7 +228,7 @@ Start the server in a terminal:
 codevira serve --https --port 7443 --project-dir /path/to/your-project
 ```
 
-Register in `~/.claude/settings.json`:
+Register the URL as an HTTP MCP server in Claude Code (for example `claude mcp add --transport http codevira https://localhost:7443/mcp`), or put this in an MCP config file your client reads:
 ```json
 {
   "mcpServers": {
@@ -245,7 +252,7 @@ Then restart Claude Code. Certs are auto-generated at `~/.codevira/certs/` on fi
 
 Common causes:
 
-1. **MCP config not written** — run `codevira init` in your project; it auto-injects config into Claude Code, Cursor, and Antigravity
+1. **MCP config not written** — run `codevira init` in your project; it auto-injects config into the AI tools it detects (Claude Code, Claude Desktop, Cursor, Antigravity)
 2. **IDE needs restart** — most AI tools require a restart to pick up new MCP servers
 3. **Binary not in PATH** — check that `codevira` is accessible; if installed via pipx, verify `~/.local/bin` is in your PATH
 4. **Wrong project directory** — the config's `cwd` (stdio) or `--project-dir` (HTTP) must point to the project where `.codevira/config.yaml` exists
@@ -259,7 +266,7 @@ Your agent will still work — the MCP tools are always available. But without f
 
 ### Can multiple developers share the same graph?
 
-The context graph lives in `.codevira/graph/graph.db` (SQLite). It's git-ignored by default because it contains local index data and rebuilds from source. The canonical, team-shareable memory is the JSONL in `.codevira/` (decisions, skills, reflections) — commit that to share it across the team; the graph index stays local and per-machine.
+The context graph lives in `~/.codevira/projects/<key>/graph/graph.db` (SQLite), outside the repo: it holds local index data and rebuilds from source. The canonical, team-shareable memory is the JSONL in `.codevira/` (decisions, sessions, skills) — run `codevira init --shared` to keep it committed and share it across the team; the graph index stays local and per-machine.
 
 **v3.7.0 makes this safe for real cross-engineer work.** Before, two engineers on two branches could both mint the same decision id; `git merge` combined the appended lines cleanly and one decision was silently shadowed on read. Now `codevira init` installs a **git merge driver** that resolves those collisions deterministically (both sides converge), `read_merged` warns if a collision slips through, and `codevira repair-ids [--apply]` fixes an already-merged store. Commit `.gitattributes` so teammates inherit the driver mapping (each still runs `codevira init` once to configure it locally; `codevira doctor` flags the gap otherwise).
 
@@ -278,7 +285,7 @@ Run `codevira doctor` — the `project_binding` check shows exactly which projec
 
 ### What is the function-level call graph?
 
-New in v1.5. Codevira now tracks which functions call which — not just file-level imports. Use:
+Codevira tracks which functions call which — not just file-level imports. Use:
 - `query_graph(file, symbol, "callers")` — who calls this function?
 - `query_graph(file, symbol, "callees")` — what does this function call?
 - `get_impact(file_path)` — blast radius: who depends on this code before you change it
@@ -291,15 +298,15 @@ New in v1.5. Codevira now tracks which functions call which — not just file-le
 
 | | Context Graph | Decision Store |
 |---|---|---|
-| **Storage** | SQLite (`graph.db`), per-machine, rebuilds from source | JSONL (`.codevira/decisions.jsonl`), git-tracked |
+| **Storage** | SQLite (`graph.db` under `~/.codevira/projects/<key>/graph/`), per-machine, rebuilds from source | JSONL (`.codevira/decisions.jsonl`), per-machine by default, git-tracked with `init --shared` |
 | **Content** | File metadata, dependencies, symbols, call edges | Decisions, fix history, rationale |
-| **Used by** | `get_node`, `get_impact`, `query_graph`, `get_signature`, `get_code` | `search_decisions`, `record_decision` |
+| **Used by** | `get_node`, `get_impact`, `query_graph` | `search_decisions`, `record_decision` |
 | **Search** | Graph traversal (callers/callees, blast radius) | Keyword/BM25 (FTS5) — no vectors, no model |
 | **Best for** | "What does this file do? Who calls this function?" | "What did we decide about X, and why?" |
 
 ### Does Codevira send my code anywhere?
 
-No. Everything runs locally:
+No. Everything runs locally (the one exception is the optional PyPI version check described above, which carries none of your data):
 - Context graph is a local SQLite database (rebuilds from source)
 - Decisions live in `.codevira/decisions.jsonl` and are searched with FTS5 keyword/BM25 — no embeddings, no model
 - Session logs and skills are local files
@@ -310,7 +317,7 @@ Your code never leaves your machine.
 
 ### How does decision search work — does it need a model?
 
-No model, no download. `search_decisions(query)` ranks the decision log with SQLite FTS5 (keyword + BM25), so it's instant, deterministic, and adds zero ML dependencies. An opt-in `[semantic]` vector path is on the roadmap, but the default install is keyword-only by design.
+No model, no download. `search_decisions(query)` ranks the decision log with SQLite FTS5 (keyword + BM25), so it's instant, deterministic, and adds zero ML dependencies. An opt-in `[semantic]` vector path is deferred (see ROADMAP.md), but the default install is keyword-only by design.
 
 ---
 
@@ -327,15 +334,15 @@ cd your-project
 codevira
 ```
 
-Common causes: wrong Python version (requires 3.10+), missing `mcp` package, or `.codevira/config.yaml` not found (run `codevira init` first).
+Common causes: wrong Python version (requires 3.10+), missing `mcp` package, or the project was never initialised (run `codevira init` first; an uninitialised project's tools answer with a "run `codevira init`" hint). `codevira doctor` diagnoses most of these.
 
 ### Database corruption
 
-If the SQLite graph database is corrupted, delete it and rebuild from source:
+If the SQLite graph database is corrupted, rebuild it from source:
 ```bash
-rm -rf .codevira/graph/graph.db
 codevira index --full
 ```
+If the file cannot even be opened, delete `~/.codevira/projects/<key>/graph/graph.db` (`<key>` is the folder named after your project path; `codevira projects` lists tracked projects) and run `codevira index --full` again. Do not touch `.codevira/`: that is your memory.
 
 The decision store (`.codevira/decisions.jsonl`) is plain JSONL — it's never an index to rebuild; the FTS5 search index over it lives in the rebuildable cache.
 

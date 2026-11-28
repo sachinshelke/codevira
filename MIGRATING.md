@@ -188,7 +188,7 @@ server-side.
 The migration preserves every row — it verifies the count and rolls back
 rather than completing a migration that would lose data.
 
-### Breaking: 15 MCP tools were removed (52 → 37 defined, 36 advertised)
+### Breaking: 15 MCP tools were removed (52 → 37 defined; 36 are advertised today)
 
 Each was cut on measured usage across 4,203 transcripts, not on taste.
 **If you call these from a script or a custom agent, they will now fail:**
@@ -339,7 +339,7 @@ codevira setup -y
 
 # 3. Verify health on every project you use codevira on.
 cd /path/to/your-project
-codevira doctor   # should report ≥11 checks pass
+codevira doctor   # every check should pass
 ```
 
 ### What's removed in v3.0.0 (breaking)
@@ -362,10 +362,12 @@ subcommands that nobody called in real-world usage. Full list in
   `agents`, `hooks`, `register`, `configure`, `report` (folded into
   `doctor`), `calibrate`.
 - **Per-IDE nudge files collapsed.** v2.x wrote `CLAUDE.md` /
-  `GEMINI.md` / `.windsurfrules` / `.cursorrules` etc. v3.0.0 writes
-  exactly one nudge file: `AGENTS.md`. The per-IDE duplicates are
-  preserved if they already exist (no auto-deletion) but `setup` no
-  longer creates new ones.
+  `GEMINI.md` / `.windsurfrules` / `.cursorrules` etc. v3.0.0 wrote
+  exactly one nudge file: `AGENTS.md`. (Later releases re-added a small set of
+  per-tool files: today `codevira setup` writes `AGENTS.md` plus `CLAUDE.md`,
+  `GEMINI.md`, `.cursor/rules/codevira.mdc` and
+  `.github/copilot-instructions.md` for the tools it detects; see
+  `codevira setup --help`.)
 
 If your CI / scripts depended on any of the removed tools / commands,
 they need to be rewritten before upgrading.
@@ -468,15 +470,21 @@ pool, didn't appear in search, and didn't update AGENTS.md.
   deprioritizes reverted decisions.
 - **AGENTS.md auto-generated** with 5 KB cap, marker-bounded (preserves
   user content outside `<!-- codevira:begin -->` / `<!-- codevira:end -->`).
-- **Per-project disk drops from 40-80 MB to ~1-2 MB**; pipx install drops
-  from ~200 MB to well under 100 MB; MCP startup drops from 1-3s to well under
-  a second (no torch to load; warm tool calls ~2ms).
+- **Much smaller and faster to start**: no torch / ChromaDB to install or load,
+  so the install is lighter and MCP startup quicker (these were rough
+  measurements at the time; none are guaranteed numbers).
 
 See `docs/plans/v2.2.0.md` for the full architectural plan + rationale.
 
 ---
 
 ## Migrating to Codevira 2.0 (historical — May 2026)
+
+> **Several commands below no longer exist.** `codevira agents`, `register`,
+> `configure`, `hooks`, `heal`, `budget`, `report` and `calibrate` were removed
+> in 3.0.0, and `clean` was removed in 4.0.1 (see the sections above). The 2.0 text
+> is kept as history; do not run those commands on a current install. Use
+> `codevira setup` and `codevira doctor` instead.
 
 This section is historical reference for users upgrading directly from
 1.x to 2.0 (without stopping at 2.1.x). v2.2.0 supersedes this guide
@@ -566,7 +574,7 @@ It is **idempotent** — re-runs only touch what changed. Safe to run anytime.
 ### 3. Verify health
 
 ```bash
-codevira doctor       # 14 checks; expect all ✓ or ⚠ with actionable hints, 0 ✗
+codevira doctor       # expect all ✓ or ⚠ with actionable hints, 0 ✗
 ```
 
 If `doctor` reports `⚠ ghost_projects N of M project dir(s) are ghosts`,
@@ -715,9 +723,9 @@ If you're scripting `register` in CI, plan to migrate before v2.1.
 | **2.1.x** | **Removed** — invocation errors with "use `codevira setup` instead" |
 | 2.2.x+ | Gone for good |
 
-There are no other deprecations in 2.0.0. See the [v2.1 roadmap
-section](ROADMAP.md#-v21--honest-known-limitations-from-the-rc5-audit-2026-05-13)
-for design-tension items being resolved next.
+There are no other deprecations in 2.0.0. See the [v2.0.0 known limitations
+section](ROADMAP.md#-v200-known-limitations-rc5-audit--post-launch-surfacing)
+for the design-tension items listed at the time.
 
 ---
 
@@ -797,7 +805,7 @@ kept / modified / reverted across subsequent commits.
 ### `codevira doctor` health check
 
 ```bash
-codevira doctor                # 14 checks
+codevira doctor
 codevira doctor -v             # verbose: include details under each WARN/FAIL
 ```
 

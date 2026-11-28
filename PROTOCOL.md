@@ -7,8 +7,9 @@ This applies to Claude Code, Cursor, and any other AI tool.
 
 ## WHY THIS EXISTS
 
-Without this protocol, agents spend 15,000+ tokens re-discovering what's already known.
-With it: ~1,400 tokens overhead, full context, zero re-discovery.
+Without this protocol, every session starts blind and an agent re-discovers what is
+already known (past decisions, open work, which files are risky to change).
+With it, a few small tool calls hand the agent that context up front.
 
 ---
 
@@ -49,11 +50,10 @@ Read rules and `do_not_revert` flags BEFORE writing a line.
 
 ### Step 6 — Find patterns
 ```
-get_signature(file_path)         # all public symbols in a candidate file
-get_code(file_path, symbol)      # full body of a function or class
-query_graph(file_path, symbol, "callers")    # who already uses this?
+query_graph(file_path, "symbols")                  # symbols the file defines
+query_graph(file_path, symbol, "callers")          # who already uses this?
 ```
-Find existing implementations. Never rewrite what exists.
+Then Read the file (or the relevant part of it) yourself. Find existing implementations. Never rewrite what exists.
 
 ### Step 7 — Ensure the roadmap phase is current (if multi-file)
 ```
@@ -68,27 +68,27 @@ Multi-file work is tracked via roadmap phases + working memory, not a separate c
 
 ### CODE READING HIERARCHY
 
-Never read a full source file when a targeted tool works. Use in order:
+Read the least that answers the question. Use in order:
 
-| Step | Tool | Returns | Cost |
-|---|---|---|---|
-| 1 | `get_node(file_path)` | Role, rules, key_functions, connections | ~50 tokens |
-| 2 | `get_signature(file_path)` | All public symbols, signatures, line ranges | ~150 tokens |
-| 3 | `get_code(file_path, symbol)` | Full body of one function or class | ~200-500 tokens |
-| 4 | Read full file | Everything | 3,000-8,000 tokens — **LAST RESORT** |
+| Step | Tool | Returns |
+|---|---|---|
+| 1 | `get_node(file_path)` | Role, layer, stability, `do_not_revert` flag, rule and connection counts (`full=true` for the lists) |
+| 2 | `query_graph(file_path, symbol, query_type)` | Callers, callees, tests, dependents or symbols of a file or function |
+| 3 | Read the file (only the lines you need) | The code itself |
 
-`get_signature` works for Python, TypeScript, JavaScript, JSX, Go, and Rust files.
+`get_signature` and `get_code` were removed in 4.0 (they measured zero calls); read the file directly instead.
 
-Read the full file only when:
+Read the whole file when:
 - The file is a config, YAML, SQL, Markdown, or other non-code file
 - You need broad structural understanding of a file with no graph node
-- `get_signature()` shows many symbols you all need to understand together
+- The graph shows many symbols you all need to understand together
 
 ### Function-level intelligence
 ```
 query_graph(file_path, symbol, "callers")    # who calls this function?
 query_graph(file_path, symbol, "callees")    # what does it call?
 query_graph(file_path, symbol, "tests")      # what tests cover it?
+query_graph(file_path, None, "dependents")   # who depends on this file?
 ```
 
 ### During coding
@@ -168,7 +168,10 @@ Codevira supports two MCP transports:
   server (no `--project-dir`, no `cwd`) that resolves the active project from
   the MCP client's workspace roots at runtime. One registration covers every
   project.
-- **HTTP/HTTPS (preview)** — single-project only. Use stdio for multi-project work.
+- **Shared daemon (opt-in, 4.3.0)** — one local process for every agent and project.
+  `codevira daemon install`, then `codevira setup --daemon`; undo with
+  `codevira setup --no-daemon`. See the README.
+- **HTTP/HTTPS (preview)** — `codevira serve`, single-project only. Use stdio or the daemon for multi-project work.
 
 **Claude Code CLI, Cursor** — stdio, single user-scope entry (resolves the project from workspace roots):
 ```json
@@ -226,18 +229,14 @@ codevira serve --https --port 7443 --project-dir /path/to/your-project
 
 ---
 
-## GRAPH SELF-HEAL (after creating a new file)
+## GRAPH REFRESH (after creating a new file)
 
-When you create a new file and need its graph node immediately:
+The code graph updates itself: the running server reindexes changed files
+incrementally. To force it, or to index a new file right away, run in a terminal:
 
-```
-refresh_graph(["path/to/new_file.py"])
-```
-
-Or to scan all unregistered files:
-
-```
-refresh_graph()
+```bash
+codevira index          # incremental: only files that changed
+codevira index --full   # rebuild from scratch
 ```
 
-Safe merge: existing enriched nodes are never overwritten.
+Existing enriched graph nodes are never overwritten by an incremental pass.

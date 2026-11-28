@@ -59,35 +59,41 @@ Auto-discovered from `.claude/skills/`:
 
 Configured in `.pre-commit-config.yaml`:
 
-- `ruff check --fix` — lint
-- `ruff format` — format
+- `ruff check --fix` and `ruff format` — lint and format (ruff is pinned to
+  `0.15.14` in both `pyproject.toml` and `.pre-commit-config.yaml`; the repo has no
+  `[tool.ruff]` section, so ruff's defaults apply)
 - `mypy mcp_server indexer` — type-check
 - Hygiene: trailing whitespace, large files, merge conflicts, private keys
 
 Install: `make dev` (or `pip install -e ".[dev]" && pre-commit install`).
+By hand: `make lint`, `make format`, `make type-check`.
 
 ### 3. Release gauntlet (`make release-gauntlet`)
 
-Five gates that must pass before a release reaches PyPI:
+The gates that must pass before a release reaches PyPI (the Makefile
+`release-gauntlet` target runs G1 to G4; G5 is a human step):
 
 | Gate | What | How |
 |---|---|---|
 | **G1** | Unit tests | `make test-unit` |
+| **G1.5 to G1.8** | MCP round-trip, help-text consistency, sandboxed parent, docs cite real subcommands | `tests/integration/` |
+| **G1.9** | CI is green on this exact commit | `scripts/check_ci_green.sh` |
 | **G2** | First-contact e2e | `make test-e2e` against 4 fixtures |
-| **G3** | Real-IDE smoke | `scripts/check_real_ide_smoke.sh` (stub today) |
-| **G4** | Crash-log clean | `codevira doctor` shows `crash_log_size` ✓ |
-| **G5** | Human verification | Maintainer confirms on a real machine |
+| **G2.5** | Cold-install wheel smoke | `scripts/cold_install_smoke.sh` |
+| **G3** | Real-IDE smoke | `scripts/check_real_ide_smoke.sh` (stub today; a skipped G3 blocks publishing) |
+| **G4** | Crash-log clean | counts crash entries in the crash log |
+| **G5** | Human verification | Maintainer confirms on a real machine (`G5_human_confirmed` in the evidence file) |
 
 The PreToolUse hook (`.claude/hooks/pre-release-block.sh`) refuses
 `twine upload` / `pipx publish` / `gh release create --draft=false`
-unless `.release-evidence/<version>.json` shows all 5 gates pass.
+unless `.release-evidence/<version>.json` shows every gate passed.
 
 See [`docs/release-process.md`](docs/release-process.md) for the full
 foolproof release walkthrough.
 
 ### Why this exists
 
-v2.0.0 shipped to PyPI with 23 silent-failure bugs (cataloged in
+v2.0.0 shipped to PyPI with silent-failure bugs (cataloged in
 ROADMAP.md as A–O) because "all unit tests pass" was used as a release
 signal. It wasn't enough. The discipline scaffold makes the gates
 bypass-proof: skills are conversational; hooks + Makefile + CI are
@@ -258,20 +264,34 @@ Branch prefixes:
 ### 4. Test your changes
 
 ```bash
-# Unit + integration suite (fast — ~1 min)
-python -m pytest tests/ -v --ignore=tests/e2e
+# The Makefile runs tools as `$(PYTHON) -m ...`; use your venv with
+#   make PYTHON=.venv/bin/python test-unit
 
-# E2e suite (~30s)
-python -m pytest tests/e2e/ -v
+# Fast unit suite (what CI and G1 run; excludes e2e and integration)
+make test-unit            # python -m pytest tests/ -q --ignore=tests/e2e --ignore=tests/integration
 
-# Release gauntlet (G1-G4; ~2 min)
+# Same suite in random order (finds tests that leak state)
+make test-unit-random
+
+# E2e and integration suites
+make test-e2e
+make test-integration
+
+# Lint and types (what CI runs)
+make lint
+make type-check
+
+# Everything CI runs: lint + test-unit + test-e2e
+make ci
+
+# Release gauntlet (G1 to G4)
 make release-gauntlet
 
-# Adversarial probe (chaos smoke — ~30s; 29 attacks)
-# Use this if your change touches storage / engine / MCP transport.
-.venv/bin/python scripts/chaos_smoke.py
+# Adversarial probe (chaos smoke). Use this if your change touches
+# storage / engine / MCP transport.
+python scripts/chaos_smoke.py
 
-# Verify the MCP server starts and all tools register
+# Verify the MCP server starts (it waits for an MCP client on stdio; Ctrl+C to stop)
 python -m mcp_server
 
 # If you modified the indexer, test on the project itself
@@ -311,11 +331,11 @@ cd codevira
 # Install in development mode (editable, with dev extras: ruff, mypy, pytest)
 pip install -e ".[dev]"
 
-# Verify MCP server starts
+# Verify MCP server starts (waits for an MCP client on stdio; Ctrl+C to stop)
 python -m mcp_server
 
 # Run tests
-python -m pytest tests/ -v
+make test-unit
 
 # Initialize Codevira on this project (for AI-assisted development)
 codevira init
@@ -329,7 +349,11 @@ codevira init
 codevira/
 ├── mcp_server/            # MCP server package
 │   ├── server.py          # Server entry point + tool registration
-│   ├── cli.py             # CLI: init, index, status
+│   ├── cli.py             # CLI entry point (30 subcommands; run `codevira --help`)
+│   ├── daemon.py          # Shared local daemon (opt-in)
+│   ├── egress.py          # The only module allowed to use the network
+│   ├── engine/            # Policy engine (Decision Lock, Anti-Regression, ...)
+│   ├── storage/           # JSONL/YAML stores, atomic writes
 │   ├── detect.py          # Zero-config language/dir auto-detection
 │   ├── ide_inject.py      # Auto-inject MCP config into IDEs
 │   ├── paths.py           # Centralized path resolution
@@ -340,7 +364,10 @@ codevira/
 │   │   ├── roadmap.py
 │   │   ├── search.py
 │   │   ├── learning.py
-│   │   ├── code_reader.py
+│   │   ├── skills.py
+│   │   ├── working.py
+│   │   ├── provenance.py
+│   │   ├── check_conflict.py
 │   │   └── playbook.py
 │   └── data/              # Bundled assets (agents, rules, config template)
 ├── indexer/               # Indexing and analysis
@@ -350,9 +377,11 @@ codevira/
 │   ├── sqlite_graph.py    # SQLite graph database
 │   ├── graph_generator.py # Auto-generate graph stubs + symbols
 │   ├── global_db.py       # Cross-project global database
-│   ├── outcome_tracker.py # Git-based feedback loop
-│   └── rule_learner.py    # Automatic rule inference
+│   ├── exclusions.py      # Which directories the indexer skips (worktrees, nested checkouts)
+│   ├── outcome_classifier.py # Git-based feedback loop
+│   └── fix_history.py     # Fix-commit history for Anti-Regression
 ├── tests/                 # Test suite
+├── scripts/               # chaos_smoke, cold-install smoke, release checks
 ├── pyproject.toml         # Package config
 └── README.md
 ```
@@ -401,13 +430,13 @@ refactor(graph): migrate from YAML to SQLite
 
 ## Release Process
 
-Codevira uses a 5-gate release gauntlet (G1–G5). The full walkthrough
+Codevira uses a release gauntlet (G1–G5, with sub-gates). The full walkthrough
 lives in [`docs/release-process.md`](docs/release-process.md). Short
 version:
 
 ```bash
 make release-verify-version    # version coherence + git state
-make release-gauntlet          # G1 (unit) + G2 (e2e) + G3/G4 stubs
+make release-gauntlet          # G1 to G4 (G3 is a stub and blocks publishing until a real run exists)
 make release-build             # python -m build → dist/
 make release-dry-run           # twine check dist/*
 # ─── Manual G5: install on a real machine, verify, then ──────────────
@@ -419,7 +448,7 @@ make release-smoke             # post-release: install from PyPI, verify
 
 The PreToolUse hook (`.claude/hooks/pre-release-block.sh`) refuses
 `twine upload` / `pipx publish` / `gh release ... --draft=false`
-without all 5 gates green in the evidence file. Bypass requires
+without every gate green in the evidence file. Bypass requires
 explicit `CODEVIRA_RELEASE_OVERRIDE=1` and is logged to
 `.release-evidence/overrides.log` for audit.
 
@@ -432,7 +461,7 @@ New to the project? Look for issues tagged [`good first issue`](https://github.c
 Areas welcoming to new contributors:
 
 - **Documentation** — examples, tutorials, setup guides for specific tools
-- **Playbook entries** — add new task types to `mcp_server/tools/playbook.py`
+- **Playbook entries** — add or improve the bundled rule playbooks in `mcp_server/data/rules/` (served by `mcp_server/tools/playbook.py`)
 - **Bug fixes** — any open bug report
 - **Test coverage** — add tests for edge cases
 

@@ -2,74 +2,44 @@
 
 **Local-first persistent memory for AI coding agents.**
 
-Codevira gives every AI coding tool — Claude Code, Cursor, Google Antigravity, or any MCP-compatible agent — persistent memory that survives across sessions, learns from developer behavior, and works on any project in any language.
+Codevira gives every AI coding tool — Claude Code, Cursor, Google Antigravity, Codex, or any MCP-compatible agent — persistent memory that survives across sessions, and works on any project in any language.
 
-**Local-first, and now team-safe.** The decision log lives in the committed in-repo `.codevira/` (git-diffable, team-shareable); only the cross-project `global.db` + rebuildable caches sit under `~/.codevira/`. No cloud, no accounts. As of v3.7.0 two engineers can share one repo without silently losing decisions on merge (a deterministic git merge driver + `codevira repair-ids`). One install handles every project you work on.
-
-**Vision:** Install once. Register once. Every project on your machine gets intelligent memory automatically. No config files, no manual setup, no vendor lock-in.
+**Local-first.** The decision log lives in `<project>/.codevira/` as plain JSONL. By default it is per-machine; `codevira init --shared` keeps it committed so a team shares one log (a deterministic git merge driver plus `codevira repair-ids` handle concurrent edits). Rebuildable caches, the code graph and the project registry sit under `~/.codevira/`. No cloud, no accounts; the only network call is an optional PyPI version check.
 
 Have a suggestion? [Open a feature request](https://github.com/sachinshelke/codevira/issues/new?template=feature_request.md).
 
----
-
-## 🚀 Current release — v3.7.0 (2026-07-10)
-
-Fresh memory, shared repos, one registration — all model-free, all local:
-
-- **Memory stays fresh** — `record_decision` **supersedes** a strong, unprotected near-duplicate instead of appending a stale twin; `get_session_context` hides superseded / outdated / reverted decisions; `mark_decision_outdated(id)` retires a decision that's no longer true (reversible). Protected `do_not_revert` decisions are never auto-retired — the conflict is surfaced. Opt out with `CODEVIRA_SUPERSEDE_ON_RECORD=0`.
-- **Two engineers, one repo** — decision-id collisions from cross-branch merges are now visible (`read_merged` warns), deterministically repairable (`codevira repair-ids [--apply] [--semantic]` — a *fixed point*, so it can't oscillate), and auto-resolved by a git **merge driver** that `codevira init` registers.
-- **One MCP for all projects** — `codevira init` registers **one** user-scope server by default (resolves the active project from workspace roots); `--per-project` opts out. The project-root pin is now per-request (`ContextVar`) so it can't leak across requests (a step toward one process serving many projects concurrently).
-- **Fixes** — decision-id drift within a process (D000118); `NotebookEdit` / camelCase edits no longer log `<unknown>`; Anti-Regression fix-history self-freshens on read.
-
-Full notes in [CHANGELOG.md](CHANGELOG.md#370--2026-07-10).
+> **How to read this file.** The top two sections (what shipped recently, what is next) are kept current. Everything from "v1.0" down is the as-built history of earlier versions plus old plans; those sections carry a status line saying what happened to them. [CHANGELOG.md](CHANGELOG.md) is the authoritative record of every release.
 
 ---
 
-## ✅ v3.5.0 (2026-06-19)
+## Shipped recently
 
-The **read** side gets intelligent — measurable, leaner, and self-tuning, with **no new runtime dependencies**:
+| Version | Date | Headline |
+|---|---|---|
+| **4.3.0** | in preparation (not yet released) | One shared local daemon for every agent and project (opt-in: `codevira daemon install`, `codevira setup --daemon`); git worktrees belong to their main checkout and are no longer indexed or listed as projects; saving a file reindexes incrementally instead of rebuilding the graph; `write_session_log` keeps what it is given; the roadmap lives in `.codevira/roadmap.yaml` and moves with the project; a server whose codevira was upgraded under it stops instead of mixing versions. |
+| 4.2.0 | 2026-09-15 | `$HOME` can no longer be registered as a project; `codevira reconcile` (report-only duplicate/contradiction clusters); enforcement of locked decisions over a commit range for CI. |
+| 4.1.0 | 2026-08-16 | A decision can no longer be silently superseded by its own negation; session brief ranked by recency and outcome confidence. |
+| 4.0.1 | 2026-08-12 | `init --shared` really shares; the code graph gets import edges for any project layout; `codevira clean` removed (use `prune` or `uninstall`). |
+| 4.0.0 | 2026-08-05 | Tenant-scoped `global.db`, content-addressed records, 15 rarely-used MCP tools removed, commit-time enforcement via `codevira engine install-git-hook`, `codevira memory snapshot` / `undo`. |
+| 3.7.x | 2026-07 | Memory freshness (supersede-on-write, `mark_decision_outdated`), cross-engineer decision-id repair and merge driver, one user-scope MCP registration. |
+| 3.6.0 | 2026-06-27 | Symbol-level decision locking; cross-project decision search. |
 
-- **Summary-first decisions + `expand`** — `search_decisions` / `list_decisions` default to compact one-line rows; `expand(ids=[…])` fetches full records on demand. `CODEVIRA_DECISION_DETAIL=full` restores the verbose default.
-- **Content-aware decision lock** — a `do_not_revert` file blocks an edit only when the diff actually touches the locked decision's subject; provably-orthogonal edits downgrade to a warn. `CODEVIRA_DECISION_LOCK_CONTENT_AWARE=0` restores strict file-level locking.
-- **Learns from real sessions** — `codevira reflect --from-sessions` mines local Claude Code / Codex / Gemini transcripts (read-only) for failures + corrections, folded into reflection candidates — never auto-creating decisions.
-- **Measured + self-tuning recall** — `codevira eval` scores read-side relevance (recall@k / MRR) on cases self-derived from your own memory; `codevira tune-weights` learns the ranking weights against it (opt-in at the hot path via `CODEVIRA_LEARNED_WEIGHTS`).
-- **More managed memory files** — maintain `CLAUDE.md`, `GEMINI.md`, and `.cursor/rules/codevira.mdc` beyond `AGENTS.md`, via `.codevira/config.yaml: managed_files` (content outside the markers preserved byte-for-byte).
-- **Opt-in synonym recall** — a no-dependency synonym map widens queries (`database` → `postgres`); off by default (`CODEVIRA_SYNONYM_WIDENING=1`).
-- **Polish** — `get_signature` JS/JSX accuracy; the two git outcome stores reconciled into one classifier; the `doctor` `ghost_projects` false positive fixed (empty leftovers are *stale*, not ghosts).
-
-Full notes in [CHANGELOG.md](CHANGELOG.md#350--2026-06-19).
-
----
-
-## ✅ v3.4.0 (2026-06-15) — reliable project binding + honest docs
-
-One user-scope server now serves **every** project correctly:
-
-- **Per-call project binding** — a single shared MCP entry resolves the right project on each tool call (from the client's workspace roots, or the file path the call touches), instead of contaminating memory across projects.
-- **Windows / UNC workspace roots** — `file:///C:/...` and `file://host/share/...` paths bind correctly (Cursor on Windows).
-- **HTTP-transport isolation** — the shared HTTPS server no longer mis-binds from client roots.
-- **`codevira doctor` binding check** — surfaces exactly which project the server is bound to and why.
-- **Honest `search_decisions` docs** — the tool now states plainly it is keyword (FTS5/BM25) search, not semantic.
-- **`codevira projects`** — list/inspect/archive registered projects, with staleness labels.
+Details for every version: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
-## 🔜 What's next (after v3.7.0)
+## What's next
 
-> **Directional, not dated.** Priority-ordered next phases — *not* committed release dates. The non-negotiables stay: local-first, MIT, and **no vectors in the default install**. Want one sooner? [Open a feature request](https://github.com/sachinshelke/codevira/issues/new?template=feature_request.md).
+> **Directional, not dated.** The non-negotiables stay: local-first, MIT, and **no vectors in the default install**. Want something sooner? [Open a feature request](https://github.com/sachinshelke/codevira/issues/new?template=feature_request.md).
 
-v3.6.0 shipped symbol/region-level decision locking (`record_decision(..., symbol="login")`) and cross-project decision search (`search_decisions(query, all_projects=true)`). v3.7.0 shipped memory freshness, cross-engineer id-collision repair, and single-MCP registration (above). What remains on deck:
+| Item | Status |
+|------|--------|
+| **One process serving many projects concurrently** | Shipped in 4.3.0 as the shared daemon. |
+| **Auto-merge of safe duplicate decisions** | Not shipped. `codevira reconcile` (4.2.0) and `codevira repair-ids --semantic` only *report* near-duplicates and contradictions; merging them automatically, never touching genuine conflicts, is the open step. |
+| **Tighter content-aware policy matching** | Open: the `decision_lock` / `anti_regression` guards use keyword-based subject matching that can block a provably-orthogonal edit to a locked file. |
+| **Opt-in `[semantic]` recall** | Deferred. The model-free half (synonym widening) shipped in v3.5.0. An embedding fallback on top of FTS5 would be off by default, so the base install stays pure keyword with no vectors and no model download. |
 
-| Next | What you'll get | Priority |
-|------|-----------------|----------|
-| **Full concurrent multiplex** | v3.7.0 made the project-root *pin* per-request (`ContextVar`); the explicit project override is still process-global, so one process serving many projects *concurrently* (the multi-project HTTPS case) needs that override to be per-request too. The common stdio case — one process per open workspace — already works. | Medium |
-| **Tier-1 auto-merge** | The cross-engineer reconcile currently *reports* semantic near-duplicate decisions (`repair-ids --semantic`) for review; auto-merging safe duplicates (never touching genuine conflicts) is the next step once the deterministic core is battle-tested. | Medium |
-| **Tighter content-aware policy matching** | The `decision_lock` / `anti_regression` guards use keyword-based subject matching that can false-positive on provably-orthogonal edits to a locked file; tightening it to reduce those hard-blocks. | Medium |
-| **Opt-in `[semantic]` recall** | `pip install codevira[semantic]` adds a ~30 MB CPU embedding as a *fallback* re-rank on top of FTS5. **Off by default** — the base install stays pure-keyword, no vectors, no model download. The model-free half (synonym widening) shipped in v3.5.0; the embedding half is deferred until the on-device-model question is settled. | Deferred |
-
-**On hold:** a tiny on-device model for memory abstraction (former Phase 14) remains **deferred** — its goal is folded into the opt-in `[semantic]` path, which delivers the same recall win without bundling a model into the default install.
-
-The shipped history below is preserved as-built; sections still marked 🔜 from older versions (v1.8–v2.3) have since shipped or been folded into the v3.x line — the table above is the current source of truth for what's next.
+The shared daemon is macOS-first for auto-start (`codevira daemon install` installs a launchd agent); `codevira daemon run` / `start` work wherever codevira runs.
 
 ---
 
@@ -218,11 +188,12 @@ Every high-traffic tool now returns a **summary by default** with opt-in full da
 - `codevira clean` command for full uninstall
 - Antigravity config + global mode fixed
 - Browser-friendly HTML landing at `GET /` on HTTP server
-- 1,304 tests passing
 
 ---
 
 ## 🔜 v1.8 — Multi-Project HTTPS & Diagnostics
+
+> **Status (as of 4.3.0):** shipped, with one change of design. `codevira doctor` and config validation shipped in 1.8.0. The multi-project goal shipped in 4.3.0 as the shared daemon (`codevira daemon`): every request names its project in an `X-Codevira-Project` header rather than via the MCP `rootUri`. `codevira register` no longer exists (removed in 3.0.0); `codevira serve` remains a single-project preview.
 
 The **top priority** for v1.8 is making HTTPS transport match what stdio already delivers: **one server, every project, no per-project setup.**
 
@@ -249,6 +220,8 @@ Until v1.8 ships:
 ---
 
 ## 🔜 v1.9+ — Solo Developer Power-Ups
+
+> **Status (as of 4.3.0):** partly shipped, the rest was never started. Shipped: multi-project decision search (`search_decisions(..., all_projects=true)`, 3.6.0); moving memory between machines (`codevira export setup` / `codevira import`, 3.3.0). Not shipped as of 4.3.0: project switcher, custom MCP tool plugins, interactive HTML diagram (a decision graph viewer exists: `codevira graph`), VS Code extension.
 
 Stay local. Stay focused on the one developer working on their machine.
 
@@ -288,7 +261,8 @@ Key changes:
   flag is the escape hatch for the rare case detection misses an
   install. ``--ide cursor`` on a Cursor-less machine no longer
   silently fails — it raises a clear error.
-- **Per-IDE nudge files collapsed to AGENTS.md only.** Setup writes
+- **Per-IDE nudge files collapsed to AGENTS.md only** (as of 3.0.0; later
+  releases re-added `CLAUDE.md`, `GEMINI.md` and similar for detected tools). Setup wrote
   exactly one nudge file regardless of detected IDEs. Per-IDE
   duplicates (`CLAUDE.md` / `GEMINI.md` / `.windsurfrules` etc.)
   were pure surface bloat.
@@ -350,6 +324,9 @@ Full v3.0.0 entry in [CHANGELOG.md](CHANGELOG.md).
 - **No decision-input sanitization.** Null bytes, 1 MB text, path
   traversal in `file_path`, control chars are accepted today.
   Trust-the-agent design choice; v3.1 candidate for hardening.
+  *(Update: since 3.1.x decision and tag text is scrubbed for common secret
+  shapes by `mcp_server/storage/sanitize.py`; other input limits were not
+  re-audited for this document.)*
 - **Cross-process flock tested on macOS + Linux CI only.** Windows
   uses the sentinel-file fallback (proved by a monkey-patched
   `sys.platform` unit test) but hasn't been exercised on real
@@ -359,17 +336,17 @@ Full v3.0.0 entry in [CHANGELOG.md](CHANGELOG.md).
 
 ## ✅ v2.2.0 — Lean (May 2026)
 
-Architectural pivot. ~3,800 LOC deleted, ~150 MB runtime deps removed.
+Architectural pivot. Dead code and ~150 MB of runtime dependencies removed (see the 2.2.0 CHANGELOG entry).
 
 After v2.1.2's 64 GB HNSW corruption exposed ChromaDB's structural
 fragility, v2.2.0 walks back the 2022-era vector-DB bet and ships
-codevira as a **lean cross-IDE decision-enforcement layer** (~1 MB per
-project, in your repo, no cloud, no vectors).
+codevira as a **lean cross-IDE decision-enforcement layer** (in your repo,
+no cloud, no vectors).
 
 Key changes:
 
-- Decisions now in `<repo>/.codevira/decisions.jsonl` (git-tracked,
-  team-shareable, replaces graph.db SQLite).
+- Decisions now in `<repo>/.codevira/decisions.jsonl` (replaces graph.db SQLite;
+  per-machine by default since 4.0.1, committed with `codevira init --shared`).
 - AGENTS.md auto-generated with hard 5 KB cap (other AI tools read it
   natively — decisions are portable across Copilot, Codex, Cursor,
   Gemini, Factory, Amp, Zed, RooCode, Jules).
@@ -381,7 +358,7 @@ Key changes:
 
 | Metric | v2.1.2 | v2.2.0 |
 |---|---|---|
-| Pipx install | ~200 MB | **~50 MB** |
+| Pipx install | ~450 MB | **~85 MB** (per the 2.2.0 CHANGELOG entry) |
 | Cold start | 1-3s | **<100ms** |
 | Per-project disk | 40-80 MB | **~1-2 MB** |
 | ChromaDB bug surface | exists | **gone** |
@@ -441,6 +418,8 @@ implementation.
 
 ## 🔜 v2.1 — New-user first contact + reliability hardening
 
+> **Status (as of 4.3.0):** historical plan from May 2026. The reliability work shipped across 2.1.x and later releases (see CHANGELOG). The "Capabilities to ship" items that proposed embeddings and vector retrieval were **not** shipped: v2.2.0 removed vectors entirely and decision search is keyword/BM25 (FTS5). Numbers quoted in this section ("23 distinct bugs", benchmark scores) are from the plan and are not re-verified.
+
 **Renamed 2026-05-15.** The original v2.1 framing ("close credibility
 gaps + ship benchmark") was correct but premature. Two days of
 fresh-install testing across UDAP / lh-interface / AgentStore /
@@ -462,7 +441,7 @@ doesn't burn first impressions.
 ### Foolproof-product standard — non-negotiable for every fix
 
 Every bug fix in this section MUST satisfy the 10 product principles
-(P1–P10) defined in [`docs/foolproof-product-charter.md`](../docs/foolproof-product-charter.md):
+(P1–P10) defined in [`docs/foolproof-product-charter.md`](docs/foolproof-product-charter.md):
 
 | P | Principle |
 |---|---|
@@ -666,6 +645,8 @@ earlier decision ID. `search_decisions` surfaces the rejection chain:
 
 ## 🔜 v2.2 — Public launch + framework reach
 
+> **Status (as of 4.3.0):** historical plan from May 2026, not shipped as written. The v2.2.0 release that did ship is "Lean" (below). The launch-gate numbers in the table were targets, not measurements; no public benchmark suite or leaderboard has shipped.
+
 v2.1 makes codevira reliable on first contact and closes the
 credibility gaps. v2.2 takes it to market: publish the benchmark, ship
 the cross-tool demo, run the first hackathon, and pitch partnerships.
@@ -765,6 +746,8 @@ bulk maintenance.
 
 ## 🔜 v2.3 — Cloud sync + decision support generalization
 
+> **Status (as of 4.3.0):** not shipped as of 4.3.0. Codevira has no cloud sync, hosted endpoint or paid tier; the only cross-machine paths are `codevira export setup` / `codevira import` and git (`codevira init --shared`). Listed here as a past idea, not a current commitment.
+
 v2.1/2.2 establish codevira as the local-first standard. v2.3 expands
 without abandoning that.
 
@@ -799,6 +782,8 @@ pivot evaluated for v3.0 based on traction signal.
 ---
 
 ## 🔧 v2.0.0 known limitations (rc.5 audit + post-launch surfacing)
+
+> **Status (as of 4.3.0):** historical list from May 2026. `codevira register`, `configure` and `agents` were removed in 3.0.0, so the "CLI naming" item changed shape; whether each remaining item here was resolved has not been re-verified.
 
 The rc.5 audit (29 CLI items + 7 product-credibility P0s + the "index all
 the code" question) closed 38 issues but surfaced 5 adjacent items that

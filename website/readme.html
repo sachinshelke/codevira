@@ -485,7 +485,7 @@ codevira sync            <span class="c"># regenerate AGENTS.md from current dec
 
     <div class="figure">
       <img src="assets/architecture.png"
-           alt="Codevira architecture: AI tools connect over stdio MCP to one codevira process per project; canonical decision memory lives in the repo under .codevira/, a per-machine cache in .codevira-cache/, and cross-project state in ~/.codevira/"
+           alt="Codevira architecture: AI tools connect over MCP, one process per session or one shared daemon; canonical decision memory lives in the repo under .codevira/, a per-machine cache in .codevira-cache/, and cross-project state in ~/.codevira/"
            width="1800" height="2712" loading="lazy">
     </div>
 
@@ -777,6 +777,13 @@ complete_phase · update_next_action · write_session_log</code></pre>
     <p>By default each AI tool starts its own codevira process for each project. With many agents,
     worktrees and projects open at once that adds up. Switch to one shared local process instead:</p>
 
+    <div class="figure">
+      <picture>
+        <source srcset="assets/daemon-routing.webp" type="image/webp">
+        <img src="assets/daemon-routing.png" alt="Animated diagram: five AI agents (Claude Code, Cursor, Codex, Antigravity and a Claude Code agent in a worktree) send calls to one codevira daemon on 127.0.0.1:7117. Each call carries its project, so it lands in that project's memory (billing-api, web-app or mobile); a call that names no project is refused and nothing is written." width="1125" height="675" loading="lazy" decoding="async">
+      </picture>
+    </div>
+
     <pre><code>codevira daemon install     # macOS: start at login, restart on crash
 codevira setup --daemon     # point this project's AI tools at it
 codevira daemon status
@@ -789,6 +796,13 @@ codevira setup --no-daemon  # undo: tools go back exactly as they were</code></p
     token in <code>~/.codevira/daemon/token</code>. Claude Desktop connects through
     <code>codevira connect --project &lt;path&gt;</code>. Codex gets a <code>[mcp_servers.&lt;name&gt;]</code> table in
     <code>~/.codex/config.toml</code>; only that table changes.</p>
+
+    <div class="figure">
+      <picture>
+        <source srcset="assets/worktrees.webp" type="image/webp">
+        <img src="assets/worktrees.png" alt="Animated diagram: agents working in three git worktrees of billing-api write decisions into the main checkout's single .codevira memory. One worktree is removed; the daily cleanup then deletes its code-graph cache while the live and the locked worktree's caches are kept." width="1125" height="675" loading="lazy" decoding="async">
+      </picture>
+    </div>
 
     <hr class="rule">
 

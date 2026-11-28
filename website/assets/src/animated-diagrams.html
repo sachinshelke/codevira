@@ -1,0 +1,221 @@
+<!doctype html>
+<!--
+  Source for the animated diagrams (daemon-routing.webp, worktrees.webp).
+  Every frame is a pure function of time t, so a frame can be rendered exactly:
+    animated-diagrams.html?scene=routing            live preview (loops)
+    animated-diagrams.html?scene=routing&t0=0&n=10&dt=0.0667
+        -> n frames stacked vertically, starting at t0, dt apart (for capture)
+  scripts/render_animated_diagrams.py captures frames with headless Chrome and
+  assembles the animated WebP + a still PNG. Nothing here ships to users.
+-->
+<html><head><meta charset="utf-8"><title>codevira animated diagrams</title>
+<style>
+  html,body{margin:0;background:#f3f5f9}
+  svg{display:block}
+</style></head><body><div id="root"></div>
+<script>
+const W = 900, H = 540;
+const C = {
+  ground:'#f3f5f9', card:'#ffffff', line:'#dfe4ec', ink:'#16202b', sub:'#5b6675', faint:'#94a0ae',
+  focalA:'#0064d6', focalB:'#5a5fe0',
+  A:'#0d9488', B:'#d97706', Cc:'#7c3aed', red:'#dc2626', green:'#15803d'
+};
+const FONT = "Inter, -apple-system, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif";
+const MONO = "'SF Mono', Menlo, Consolas, monospace";
+const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+const lerp=(a,b,u)=>a+(b-a)*u;
+const ease=u=>u<.5?4*u*u*u:1-Math.pow(-2*u+2,3)/2;
+const win=(t,s,d)=>clamp((t-s)/d);              // 0..1 progress of a window
+const pulse=(t,s,d)=>{const u=(t-s)/d;return u<0||u>1?0:Math.sin(Math.PI*u);};
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+function bez(p0,p1,p2,p3,u){const m=1-u;return[
+  m*m*m*p0[0]+3*m*m*u*p1[0]+3*m*u*u*p2[0]+u*u*u*p3[0],
+  m*m*m*p0[1]+3*m*m*u*p1[1]+3*m*u*u*p2[1]+u*u*u*p3[1]];}
+function hpath(a,b){const dx=(b[0]-a[0])*.5;return [a,[a[0]+dx,a[1]],[b[0]-dx,b[1]],b];}
+function pd(p){return `M${p[0][0]},${p[0][1]} C${p[1][0]},${p[1][1]} ${p[2][0]},${p[2][1]} ${p[3][0]},${p[3][1]}`;}
+function text(x,y,s,o={}){return `<text x="${x}" y="${y}" font-family="${o.mono?MONO:FONT}" font-size="${o.size||12}" font-weight="${o.w||400}" fill="${o.fill||C.ink}" text-anchor="${o.anchor||'start'}" opacity="${o.op??1}" letter-spacing="${o.ls||0}">${esc(s)}</text>`;}
+function card(x,y,w,h,o={}){return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.r||12}" fill="${o.fill||C.card}" stroke="${o.stroke||C.line}" stroke-width="${o.sw||1}" ${o.dash?`stroke-dasharray="${o.dash}"`:''} opacity="${o.op??1}" filter="${o.noshadow?'':'url(#sh)'}"/>`;}
+function chip(x,y,label,color,o={}){const w=o.w||(label.length*6.6+18);
+  return `<g opacity="${o.op??1}"><rect x="${x}" y="${y}" width="${w}" height="20" rx="10" fill="${color}" opacity="${o.bgop??.12}"/>`+
+  text(x+w/2,y+14,label,{size:o.size||11,w:600,fill:color,anchor:'middle',mono:o.mono})+`</g>`;}
+function defs(){return `<defs>
+  <filter id="sh" x="-10%" y="-10%" width="120%" height="140%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#1b2a3a" flood-opacity=".08"/></filter>
+  <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter>
+  <linearGradient id="focal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${C.focalA}"/><stop offset="1" stop-color="${C.focalB}"/></linearGradient>
+  <radialGradient id="halo"><stop offset="0" stop-color="#5a5fe0" stop-opacity=".35"/><stop offset="1" stop-color="#5a5fe0" stop-opacity="0"/></radialGradient>
+</defs>`;}
+function frame(inner){return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${defs()}<rect width="${W}" height="${H}" fill="${C.ground}"/>${inner}</svg>`;}
+function header(title,sub){return text(28,40,title,{size:21,w:700})+text(28,62,sub,{size:13,fill:C.sub});}
+function icon(x,y,letter,color){return `<rect x="${x}" y="${y}" width="28" height="28" rx="8" fill="${color}" opacity=".12"/>`+text(x+14,y+19,letter,{size:13,w:700,fill:color,anchor:'middle'});}
+function packet(x,y,label,color,op=1){const w=label.length*6.4+16;
+  return `<g opacity="${op}"><rect x="${x-w/2}" y="${y-9}" width="${w}" height="18" rx="9" fill="${color}"/>`+
+  text(x,y+4,label,{size:10,w:600,fill:'#fff',anchor:'middle',mono:true})+`</g>`;}
+
+/* ───────────── Scene 1: one daemon, many agents ───────────── */
+const L1 = 8;
+const agents=[
+  {n:'Claude Code',s:'billing-api',p:'A',L:'C'},
+  {n:'Cursor',s:'web-app',p:'B',L:'Cu'},
+  {n:'Codex',s:'billing-api',p:'A',L:'Cx'},
+  {n:'Antigravity',s:'mobile',p:'C',L:'Ag'},
+  {n:'Claude Code',s:'worktree · agent-2',p:'A',L:'C'},
+];
+const projects={A:{n:'billing-api',c:C.A,y:104},B:{n:'web-app',c:C.B,y:228},C:{n:'mobile',c:C.Cc,y:352}};
+const AY=i=>100+i*74, AX=24, AW=236, AH=60;
+const D={x:338,y:150,w:226,h:236};
+const PX=652, PW=224, PH=100;
+const events1=[
+  {i:0,s:0.2},{i:1,s:1.0},{i:3,s:1.7},{i:2,s:2.6},{i:4,s:3.4},{i:1,s:4.3,bad:true},{i:0,s:5.2},{i:3,s:5.9}
+];
+const TRIP=1.6;
+function scene1(t){
+  t=((t%L1)+L1)%L1;
+  let g=header('One Codevira for every agent','Every call names its project, so memory always lands in the right place.');
+  // daemon halo + card
+  g+=`<circle cx="${D.x+D.w/2}" cy="${D.y+D.h/2}" r="150" fill="url(#halo)"/>`;
+  // static wires
+  agents.forEach((a,i)=>{g+=`<path d="${pd(hpath([AX+AW,AY(i)+AH/2],[D.x,D.y+50+i*34]))}" fill="none" stroke="${C.line}" stroke-width="1.5"/>`;});
+  Object.values(projects).forEach(p=>{g+=`<path d="${pd(hpath([D.x+D.w,p.y+PH/2],[PX,p.y+PH/2]))}" fill="none" stroke="${C.line}" stroke-width="1.5"/>`;});
+  // active wire highlights
+  events1.forEach(e=>{const a=agents[e.i];const u=(t-e.s)/TRIP;if(u<0||u>1.15)return;
+    const col=e.bad?C.red:projects[a.p].c;const op=u<1?.9:clamp(1-(u-1)/.15);
+    g+=`<path d="${pd(hpath([AX+AW,AY(e.i)+AH/2],[D.x,D.y+50+e.i*34]))}" fill="none" stroke="${col}" stroke-width="2.2" opacity="${op*clamp(u*4)}"/>`;
+    if(!e.bad){const p=projects[a.p];g+=`<path d="${pd(hpath([D.x+D.w,p.y+PH/2],[PX,p.y+PH/2]))}" fill="none" stroke="${col}" stroke-width="2.2" opacity="${op*clamp((u-.55)*4)}"/>`;}
+  });
+  // agents
+  agents.forEach((a,i)=>{const y=AY(i);const col=projects[a.p].c;
+    g+=card(AX,y,AW,AH)+icon(AX+14,y+16,a.L,col)+text(AX+52,y+27,a.n,{size:13.5,w:650})+
+       `<circle cx="${AX+56}" cy="${y+42}" r="3.5" fill="${col}"/>`+text(AX+65,y+46,a.s,{size:11.5,fill:C.sub,mono:true});});
+  // daemon
+  g+=`<rect x="${D.x}" y="${D.y}" width="${D.w}" height="${D.h}" rx="16" fill="url(#focal)" filter="url(#sh)"/>`;
+  g+=text(D.x+20,D.y+34,'codevira daemon',{size:16,w:700,fill:'#fff'});
+  g+=text(D.x+20,D.y+54,'one process · 127.0.0.1:7117',{size:11,fill:'#dfe6ff',mono:true});
+  const rows=[['Bearer token','required'],['X-Codevira-Project','every call'],['watchers · indexing','shared'],['no project named','refused']];
+  rows.forEach((r,k)=>{const yy=D.y+86+k*34;
+    g+=`<rect x="${D.x+16}" y="${yy-16}" width="${D.w-32}" height="26" rx="7" fill="#ffffff" opacity=".12"/>`+
+       text(D.x+26,yy+1,r[0],{size:11,fill:'#fff',mono:true})+text(D.x+D.w-26,yy+1,r[1],{size:10.5,fill:'#cfd8ff',anchor:'end'});});
+  // projects
+  Object.entries(projects).forEach(([k,p])=>{let flash=0,last=-1;
+    events1.forEach(e=>{if(e.bad||agents[e.i].p!==k)return;const f=pulse(t,e.s+TRIP-.05,.7);if(f>flash){flash=f;}if(t>=e.s+TRIP)last=e.s;});
+    g+=card(PX,p.y,PW,PH,{stroke:flash>0?p.c:C.line,sw:1+flash*1.5});
+    g+=`<rect x="${PX}" y="${p.y+14}" width="4" height="${PH-28}" rx="2" fill="${p.c}"/>`;
+    g+=text(PX+18,p.y+28,p.n,{size:14,w:700});
+    g+=text(PX+18,p.y+48,'.codevira/decisions.jsonl',{size:10.5,fill:C.sub,mono:true});
+    for(let j=0;j<3;j++){g+=`<rect x="${PX+18}" y="${p.y+60+j*10}" width="${[150,118,170][j]}" height="5" rx="2.5" fill="${C.line}"/>`;}
+    events1.forEach(e=>{if(e.bad||agents[e.i].p!==k)return;const u=win(t,e.s+TRIP,1.1);if(u<=0||u>=1)return;
+      g+=chip(PX+PW-98,p.y+12-u*10,'+1 decision',p.c,{w:86,op:1-u*u,bgop:.14});});
+  });
+  // packets
+  events1.forEach(e=>{const a=agents[e.i];const u=(t-e.s)/TRIP;if(u<0)return;
+    const lab=e.bad?'no project':projects[a.p].n;const col=e.bad?C.red:projects[a.p].c;
+    const p1=hpath([AX+AW,AY(e.i)+AH/2],[D.x,D.y+50+e.i*34]);
+    if(e.bad){
+      if(u<=.5){const pt=bez(...p1,ease(u/.5));g+=packet(pt[0],pt[1],lab,col);}
+      else if(u<=1.6){const back=ease(clamp((u-.8)/.8));const pt=bez(...p1,1-back*.35);
+        const sh=u<.8?Math.sin((u-.5)*60)*3*(1-(u-.5)/.3):0;
+        g+=packet(pt[0]+sh,pt[1],lab,col,clamp(1-(u-1.1)/.5));
+        g+=chip(D.x+D.w/2-108,D.y+D.h+12,'refused · nothing written',C.red,{w:216,op:clamp((u-.5)*6)*clamp(1-(u-1.3)/.3),bgop:.12});}
+      return;}
+    if(u>1)return;
+    const p=projects[a.p];
+    let pt;
+    if(u<.45){pt=bez(...p1,ease(u/.45));}
+    else if(u<.6){const v=(u-.45)/.15;pt=[lerp(D.x,D.x+D.w,v),lerp(D.y+50+e.i*34,p.y+PH/2,ease(v))];}
+    else{pt=bez(...hpath([D.x+D.w,p.y+PH/2],[PX,p.y+PH/2]),ease((u-.6)/.4));}
+    // inside the daemon the call is being bound: show a soft glow, not the pill over the text
+    if(u>=.45&&u<.6){const v=(u-.45)/.15;g+=`<circle cx="${D.x+D.w/2}" cy="${D.y+D.h/2}" r="${40+30*v}" fill="#fff" opacity="${.18*(1-v)}"/>`;return;}
+    g+=packet(pt[0],pt[1],lab,col);
+  });
+  // footer chips
+  const fy=H-54;
+  g+=chip(28,fy,'1 process for every agent and project',C.focalA,{w:248});
+  g+=chip(288,fy,'tested: 20 agents · 4 projects · 0 cross-project writes',C.green,{w:350});
+  g+=chip(650,fy,'opt-in · codevira daemon install',C.sub,{w:222,bgop:.10});
+  g+=text(W-28,H-14,'codevira 4.3',{size:10.5,fill:C.faint,anchor:'end'});
+  return frame(g);
+}
+
+/* ───────────── Scene 2: worktrees share one memory ───────────── */
+const L2 = 10;
+const wts=[{n:'agent-1',y:220,state:'live'},{n:'agent-2',y:288,state:'locked'},{n:'agent-3',y:356,state:'gone'}];
+const MX=24, MW=296;
+const MEM={x:452,y:96,w:424,h:150};
+const CACHE={x:452,y:276,w:424,h:166};
+const writes=[{w:0,s:.4,d:'use idempotency keys on retries'},{w:2,s:1.3,d:'cap refund batch at 500 rows'},{w:1,s:2.2,d:'keep amounts in integer cents'}];
+const W_TRIP=1.4;
+function scene2(t){
+  t=((t%L2)+L2)%L2;
+  const reset=win(t,9.2,.8);            // fade back to the start state for a seamless loop
+  const live=v=>v*(1-reset);
+  let g=header('Worktrees share their project’s memory','A worktree is never a separate project, and its leftovers clean themselves up.');
+  // main checkout
+  g+=card(MX,96,MW,92);
+  g+=`<rect x="${MX}" y="${96+14}" width="4" height="64" rx="2" fill="${C.A}"/>`;
+  g+=text(MX+20,124,'billing-api',{size:15,w:700})+chip(MX+112,110,'main checkout',C.A,{w:104});
+  g+=text(MX+20,146,'~/code/billing-api',{size:11,fill:C.sub,mono:true});
+  g+=text(MX+20,166,'one project · one memory',{size:11.5,fill:C.sub});
+  // tree connector
+  g+=`<path d="M${MX+26},188 V${wts[2].y+28}" stroke="${C.line}" stroke-width="2" fill="none"/>`;
+  // worktrees
+  const goneAt=4.0, gcAt=5.6;
+  wts.forEach((w,i)=>{
+    let op=1,dash='';
+    if(w.state==='gone'){const u=win(t,goneAt,.6);op=lerp(1,.45,live(u));if(live(u)>.5)dash='5 4';}
+    g+=`<path d="M${MX+26},${w.y+28} H${MX+46}" stroke="${C.line}" stroke-width="2" fill="none"/>`;
+    g+=card(MX+46,w.y,MW-46,56,{op,dash,stroke:dash?C.faint:C.line});
+    g+=text(MX+64,w.y+24,'.claude/worktrees/'+w.n,{size:11.5,w:600,mono:true,op});
+    let label='Claude Code agent',lc=C.sub;
+    if(w.state==='locked'){g+=lock(MX+MW-30,w.y+14,C.focalA);label='locked while its agent runs';}
+    if(w.state==='gone'&&live(win(t,goneAt,.6))>.5){label='git worktree remove';lc=C.red;}
+    g+=text(MX+64,w.y+42,label,{size:11,fill:lc,op:w.state==='gone'?1:op});
+  });
+  // wires worktree -> memory
+  wts.forEach((w,i)=>{g+=`<path d="${pd(hpath([MX+MW,w.y+28],[MEM.x,MEM.y+40+i*30]))}" fill="none" stroke="${C.line}" stroke-width="1.5"/>`;});
+  // memory card
+  g+=card(MEM.x,MEM.y,MEM.w,MEM.h,{stroke:C.line});
+  g+=icon(MEM.x+16,MEM.y+16,'M',C.A)+text(MEM.x+54,MEM.y+30,'Project memory',{size:14,w:700})+text(MEM.x+54,MEM.y+46,'billing-api/.codevira/decisions.jsonl',{size:10.5,fill:C.sub,mono:true});
+  writes.forEach((wr,k)=>{const arrive=wr.s+W_TRIP;const u=live(win(t,arrive,.4));const y=MEM.y+72+k*24;
+    if(u<=0){g+=`<rect x="${MEM.x+18}" y="${y-6}" width="${[260,220,240][k]}" height="6" rx="3" fill="${C.line}" opacity=".6"/>`;return;}
+    g+=`<g opacity="${u}"><circle cx="${MEM.x+24}" cy="${y-3}" r="3.5" fill="${C.A}"/>`+text(MEM.x+34,y+1,wr.d,{size:11.5})+
+       text(MEM.x+MEM.w-16,y+1,'from '+wts[wr.w].n,{size:10.5,fill:C.sub,anchor:'end',mono:true})+`</g>`;
+    const f=pulse(t,arrive,.6)*(1-reset);if(f>0)g+=`<rect x="${MEM.x}" y="${MEM.y}" width="${MEM.w}" height="${MEM.h}" rx="12" fill="none" stroke="${C.A}" stroke-width="${2*f}" opacity="${f}"/>`;
+  });
+  // packets
+  writes.forEach(wr=>{const u=(t-wr.s)/W_TRIP;if(u<0||u>1)return;const w=wts[wr.w];
+    const pt=bez(...hpath([MX+MW,w.y+28],[MEM.x,MEM.y+40+wr.w*30]),ease(u));g+=packet(pt[0],pt[1],'decision',C.A);});
+  // cache card
+  g+=card(CACHE.x,CACHE.y,CACHE.w,CACHE.h);
+  g+=icon(CACHE.x+16,CACHE.y+16,'G',C.focalB)+text(CACHE.x+54,CACHE.y+30,'Rebuildable code-graph caches',{size:14,w:700})+
+     text(CACHE.x+54,CACHE.y+46,'~/.codevira/projects/billing-api/worktrees/',{size:10.5,fill:C.sub,mono:true});
+  const sweep=win(t,gcAt,1.2);
+  wts.forEach((w,i)=>{const y=CACHE.y+70+i*30;const passed=live(sweep)>(i+.5)/3;
+    let rowop=1,strike=0,status='',sc=C.sub;
+    if(passed){if(w.state==='gone'){status='removed · worktree gone';sc=C.red;strike=live(win(t,gcAt+(i+.5)/3*1.2,.4));rowop=lerp(1,.4,strike);}
+      else if(w.state==='locked'){status='kept · locked';sc=C.focalA;} else {status='kept · in use';sc=C.green;}}
+    g+=`<g opacity="${rowop}">`+text(CACHE.x+22,y+4,w.n+'/graph.db',{size:11.5,mono:true})+`</g>`;
+    if(strike>0)g+=`<line x1="${CACHE.x+20}" y1="${y}" x2="${CACHE.x+20+124*strike}" y2="${y}" stroke="${C.red}" stroke-width="1.6"/>`;
+    if(status)g+=chip(CACHE.x+CACHE.w-188,y-10,status,sc,{w:172,op:live(1)});
+  });
+  // sweep bar
+  if(sweep>0&&sweep<1&&reset===0){const sy=CACHE.y+56+sweep*96;
+    g+=`<rect x="${CACHE.x+8}" y="${sy}" width="${CACHE.w-16}" height="2" rx="1" fill="${C.focalB}" opacity=".7"/>`+
+       `<rect x="${CACHE.x+8}" y="${sy-10}" width="${CACHE.w-16}" height="12" fill="${C.focalB}" opacity=".06"/>`;}
+  g+=chip(CACHE.x+CACHE.w-126,CACHE.y+16,'daily cleanup',C.focalB,{w:110,op:pulse(t,gcAt-.2,1.8)>0?1:.55});
+  // footer
+  const fy=H-54;
+  g+=chip(28,fy,'memory: always the main checkout',C.A,{w:232});
+  g+=chip(272,fy,'caches removed when the worktree is gone or unused 30 days',C.focalB,{w:372});
+  g+=chip(656,fy,'locked worktrees are never touched',C.focalA,{w:216});
+  g+=text(W-28,H-14,'codevira 4.3',{size:10.5,fill:C.faint,anchor:'end'});
+  return frame(g);
+}
+function lock(x,y,c){return `<g transform="translate(${x},${y})"><rect x="0" y="9" width="16" height="12" rx="3" fill="${c}"/><path d="M3.5 9 V6 a4.5 4.5 0 0 1 9 0 V9" fill="none" stroke="${c}" stroke-width="2"/></g>`;}
+
+const SCENES={routing:scene1,worktrees:scene2};
+const q=new URLSearchParams(location.search);
+const scene=SCENES[q.get('scene')||'routing'];
+const root=document.getElementById('root');
+if(q.has('n')){const t0=+q.get('t0')||0,n=+q.get('n'),dt=+q.get('dt');
+  root.innerHTML=Array.from({length:n},(_,k)=>scene(t0+k*dt)).join('');}
+else{const start=performance.now();(function loop(){root.innerHTML=scene((performance.now()-start)/1000);requestAnimationFrame(loop);})();}
+</script></body></html>

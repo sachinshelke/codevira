@@ -226,7 +226,7 @@ from them for every IDE to read, and Claude Code lifecycle hooks — plus the op
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/sachinshelke/codevira/main/website/assets/architecture.png"
-       alt="Codevira architecture: AI tools connect over stdio MCP to one codevira process per project; canonical decision memory lives in the repo under .codevira/, a per-machine cache in .codevira-cache/, and cross-project state in ~/.codevira/"
+       alt="Codevira architecture: AI tools connect over MCP, one process per session or one shared daemon; canonical decision memory lives in the repo under .codevira/, a per-machine cache in .codevira-cache/, and cross-project state in ~/.codevira/"
        width="100%">
 </p>
 
@@ -516,6 +516,13 @@ By default each AI tool starts its own codevira process for each project. With
 many agents, worktrees and projects open at once that adds up. Switch to one
 shared local process instead:
 
+<p align="center">
+  <picture>
+    <source srcset="https://raw.githubusercontent.com/sachinshelke/codevira/main/website/assets/daemon-routing.webp" type="image/webp">
+    <img src="https://raw.githubusercontent.com/sachinshelke/codevira/main/website/assets/daemon-routing.png" alt="Animated diagram: five AI agents (Claude Code, Cursor, Codex, Antigravity and a Claude Code agent in a worktree) send calls to one codevira daemon on 127.0.0.1:7117. Each call carries its project, so it lands in that project's memory (billing-api, web-app or mobile); a call that names no project is refused and nothing is written." width="100%">
+  </picture>
+</p>
+
 ```bash
 codevira daemon install     # macOS: start at login, restart on crash
 codevira setup --daemon     # point this project's AI tools at it
@@ -526,6 +533,13 @@ codevira setup --no-daemon  # undo: tools go back exactly as they were
 After `daemon install`, new projects set up with `codevira init` (or `codevira setup`) use it
 automatically (`init --no-daemon` opts out); worktrees use their main project's
 entry.
+
+<p align="center">
+  <picture>
+    <source srcset="https://raw.githubusercontent.com/sachinshelke/codevira/main/website/assets/worktrees.webp" type="image/webp">
+    <img src="https://raw.githubusercontent.com/sachinshelke/codevira/main/website/assets/worktrees.png" alt="Animated diagram: agents working in three git worktrees of billing-api write decisions into the main checkout's single .codevira memory. One worktree is removed; the daily cleanup then deletes its code-graph cache while the live and the locked worktree's caches are kept." width="100%">
+  </picture>
+</p>
 
 Each request carries its project (`X-Codevira-Project`), so memory still lands
 in the right project; a request without one is refused and writes nothing. The

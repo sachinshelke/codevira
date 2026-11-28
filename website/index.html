@@ -489,6 +489,28 @@
     </figure>
   </section>
 
+  <!-- NEW IN 4.3 -->
+  <section id="shared" class="center">
+    <div class="kicker reveal">New in 4.3</div>
+    <h2 class="reveal">One Codevira for every agent</h2>
+    <p class="lede reveal">Run twenty agents across your projects and their worktrees on one local
+    process. Every call names its project, so memory always lands in the right place, and a call
+    that names none is refused.</p>
+    <figure class="glance reveal">
+      <picture>
+        <source srcset="assets/daemon-routing.webp" type="image/webp">
+        <img src="assets/daemon-routing.png" width="1125" height="675" loading="lazy" decoding="async" alt="Animated diagram: five AI agents (Claude Code, Cursor, Codex, Antigravity and a Claude Code agent in a worktree) send calls to one codevira daemon on 127.0.0.1:7117. Each call carries its project, so it lands in that project's memory (billing-api, web-app or mobile); a call that names no project is refused and nothing is written.">
+      </picture>
+    </figure>
+    <figure class="glance reveal">
+      <picture>
+        <source srcset="assets/worktrees.webp" type="image/webp">
+        <img src="assets/worktrees.png" width="1125" height="675" loading="lazy" decoding="async" alt="Animated diagram: agents working in three git worktrees of billing-api write decisions into the main checkout's single .codevira memory. One worktree is removed; the daily cleanup then deletes its code-graph cache while the live and the locked worktree's caches are kept.">
+      </picture>
+    </figure>
+    <p class="tabnote reveal" style="text-align:center">Opt-in: <code style="font-family:var(--mono)">codevira daemon install</code>, then <code style="font-family:var(--mono)">codevira setup --daemon</code>. <code style="font-family:var(--mono)">codevira setup --no-daemon</code> puts every tool back exactly as it was.</p>
+  </section>
+
   <!-- STORY -->
   <section id="story">
     <div class="kicker reveal">The story</div>
@@ -700,7 +722,7 @@
       <div class="ide glass reveal"><span class="chip"><img src="assets/cursor.png" alt="Cursor"></span>Cursor<small>MCP + AGENTS.md</small></div>
       <div class="ide glass reveal"><span class="chip"><img src="assets/copilot.svg" alt="GitHub Copilot"></span>Copilot<small>AGENTS.md</small></div>
       <div class="ide glass reveal"><span class="chip"><img src="assets/gemini.svg" alt="Gemini CLI"></span>Gemini CLI<small>GEMINI.md (opt-in)</small></div>
-      <div class="ide glass reveal"><span class="chip"><img src="assets/codex.png" alt="OpenAI Codex"></span>Codex<small>AGENTS.md</small></div>
+      <div class="ide glass reveal"><span class="chip"><img src="assets/codex.png" alt="OpenAI Codex"></span>Codex<small>MCP via daemon + AGENTS.md</small></div>
       <div class="ide glass reveal"><span class="chip"><img src="assets/antigravity.png" alt="Antigravity"></span>Antigravity<small>MCP + AGENTS.md</small></div>
       <div class="ide glass reveal"><span class="chip"><img src="assets/mcp.svg" alt="Model Context Protocol"></span>Any MCP client<small>standard protocol</small></div>
     </div>

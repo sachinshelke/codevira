@@ -248,6 +248,12 @@ codevira setup</pre>
     <h3>One shared Codevira for every agent <span class="pill">4.3</span></h3>
     <p>By default each AI tool session starts its own codevira. With many agents, worktrees
     and projects open, switch them all to one local process:</p>
+    <div class="figure">
+      <picture>
+        <source srcset="assets/daemon-routing.webp" type="image/webp">
+        <img src="assets/daemon-routing.png" alt="Animated diagram: five AI agents (Claude Code, Cursor, Codex, Antigravity and a Claude Code agent in a worktree) send calls to one codevira daemon on 127.0.0.1:7117. Each call carries its project, so it lands in that project's memory (billing-api, web-app or mobile); a call that names no project is refused and nothing is written." width="1125" height="675" loading="lazy" decoding="async" style="width:100%;height:auto;border-radius:12px;margin:12px 0">
+      </picture>
+    </div>
     <pre>codevira daemon install                 <span class="c"># macOS: start at login, restart on crash</span>
 codevira setup --daemon --all-projects  <span class="c"># point every project's AI tools at it</span></pre>
     <p>It listens on 127.0.0.1 only and needs a token. Each tool's entry names its project and

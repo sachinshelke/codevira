@@ -1028,13 +1028,14 @@
         <span class="bb">"codevira-my-project"</span>: {
           <span class="bb">"type"</span>: <span class="yy">"stdio"</span>,
           <span class="bb">"command"</span>: <span class="yy">"/path/to/codevira"</span>,
-          <span class="bb">"args"</span>: [<span class="yy">"--project-dir"</span>, <span class="yy">"/path/to/my-project"</span>]
+          <span class="bb">"args"</span>: [<span class="yy">"--project-dir"</span>, <span class="yy">"/path/to/my-project"</span>],
+          <span class="bb">"env"</span>: { <span class="bb">"CODEVIRA_IDE"</span>: <span class="yy">"claude_code"</span> }
         }
       }
     }
   }
 }</pre></div>
-        <p class="tabnote">One entry per project, pinned with <code style="font-family:var(--mono)">--project-dir</code> — a project-less entry out-ranks scoped ones and can bind a session to the wrong project, so setup removes it. Claude Code also gets lifecycle hooks (SessionStart / UserPromptSubmit / PreToolUse / PostToolUse / Stop) — that's where enforcement lives.</p>
+        <p class="tabnote">One entry per project, pinned with <code style="font-family:var(--mono)">--project-dir</code> — a project-less entry out-ranks scoped ones and can bind a session to the wrong project, so setup removes it. Claude Code also gets lifecycle hooks (SessionStart / UserPromptSubmit / PreToolUse / PostToolUse / Stop) — that's where enforcement lives. With <code style="font-family:var(--mono)">setup --daemon</code> the entry becomes <code style="font-family:var(--mono)">{"type": "http", "url": "http://127.0.0.1:7117/mcp", "headers": {…}}</code> instead.</p>
       </div>
       <div class="tabpane" id="p-cursor">
         <div class="codecard"><pre><span class="cm">// ~/.cursor/mcp.json  — one user-level entry for every project</span>
@@ -1047,7 +1048,7 @@
     }
   }
 }</pre></div>
-        <p class="tabnote">One entry, project resolved from workspace roots at runtime. Cursor also reads the repo's <code style="font-family:var(--mono)">AGENTS.md</code> natively — the decision digest rides along with zero config.</p>
+        <p class="tabnote">One entry, project resolved from workspace roots at runtime. Cursor also reads the repo's <code style="font-family:var(--mono)">AGENTS.md</code> natively — the decision digest rides along with zero config. With <code style="font-family:var(--mono)">setup --daemon</code> the entry becomes <code style="font-family:var(--mono)">{"url": "http://127.0.0.1:7117/mcp", "headers": {…}}</code> instead.</p>
       </div>
       <div class="tabpane" id="p-any">
         <div class="codecard"><pre><span class="cm"># Codevira is a standard MCP stdio server — any client in any</span>

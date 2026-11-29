@@ -12,7 +12,7 @@
     --text:#e8eaf0; --text-dim:#8b91a0; --text-mute:#5a6072;
     --c-decision:#7c8cff;
     --c-protected:#ff6b6b;
-    --c-file:#ffb454;
+    --c-file:#6db1ff;
     --c-skill:#c084fc;
     --c-reflection:#38d3c4;
     --c-superseded:#6b7280;
@@ -274,15 +274,26 @@
 
   /* Nodes */
   .node { cursor:pointer; }
-  .node .shape { stroke:rgba(255,255,255,0.08); stroke-width:1.2px;
+  .node .shape { stroke:rgba(255,255,255,0.16); stroke-width:1.2px;
                  stroke-linejoin:round; vector-effect:non-scaling-stroke;
                  filter:url(#nodeShadow);
                  transition:stroke 0.12s, stroke-width 0.12s, filter 0.18s; }
   .node:hover .shape, .node.focus .shape { stroke:rgba(255,255,255,0.65);
                                             stroke-width:1.6px; }
-  .node.selected .shape { stroke:var(--warn); stroke-width:2.2px; }
+  .node.selected .shape { stroke:#fff; stroke-width:2.6px; }
+  .node[data-type="decision"] .shape,
+  .node[data-type="skill"] .shape,
+  .node[data-type="reflection"] .shape { filter:url(#nodeSoft); }
   .node.protected .shape { filter:url(#nodeGlow); }
-  .node text { fill:var(--text); font-size:11px; pointer-events:none;
+  /* files: outlined tiles in their lens colour (currentColor = that colour) */
+  .node[data-type="file"] .shape { fill-opacity:0.16; stroke:currentColor;
+                                   stroke-width:1.5px; filter:none; }
+  .node[data-type="file"]:hover .shape,
+  .node[data-type="file"].focus .shape { fill-opacity:0.3; stroke:currentColor; }
+  .node[data-type="file"] .glyph { fill:currentColor; }
+  .node .sheen { pointer-events:none; stroke:none; filter:none; }
+  .node.superseded { opacity:0.55; }
+  .node text { fill:var(--text); font:500 11px/1 Inter,ui-sans-serif,system-ui,sans-serif; pointer-events:none;
                opacity:0; transition:opacity 0.12s;
                paint-order:stroke;
                stroke:#0a0b0f; stroke-width:3px; stroke-linejoin:round; }
@@ -294,36 +305,37 @@
   .node[data-type="reflection"] text { opacity:0.9; }
   .node.match text, .node:hover text, .node.focus text,
   .node.selected text, .node.hub text { opacity:1; }
-  .node.hub text { font-size:12px; }
+  .node.hub text { font-size:12px; font-weight:600; }
+  /* zoomed out: only hubs and what you are looking at keep a label */
+  svg.far .node:not(.hub):not(.match):not(.focus):not(.selected):not(:hover) text { opacity:0; }
   .glyph { fill:rgba(255,255,255,0.92); pointer-events:none; }
   .node.protected .glyph { fill:#fff; }
 
   /* Edges */
-  .edge { stroke:#5a6378; stroke-width:1.4px; transition:opacity 0.12s;
-          fill:none; }
-  .edge-supersedes { stroke:#9aa3b8; stroke-width:1.6px;
+  .edge { stroke:#8b93a8; stroke-opacity:0.3; stroke-width:1.2px;
+          transition:opacity 0.15s, stroke-opacity 0.15s; fill:none;
+          vector-effect:non-scaling-stroke; }
+  .edge-supersedes { stroke:#a5b0ff; stroke-opacity:0.75; stroke-width:1.6px;
                      marker-end:url(#arrow); }
-  .edge-touches { stroke:#6c7587; stroke-dasharray:4 3; }
-  .edge-depends { stroke:#3fb88a; }
+  .edge-touches { stroke:#8b93a8; stroke-opacity:0.32; stroke-dasharray:4 3; }
+  .edge-depends { stroke:var(--c-file); stroke-opacity:0.2; stroke-width:1px; }
   .edge-induced { stroke:var(--c-skill); stroke-opacity:0.7;
                   stroke-dasharray:2 5; }
   .edge-covers { stroke:var(--c-reflection); stroke-opacity:0.7;
                  stroke-dasharray:1 4; }
   .edge-hit { stroke:transparent; stroke-width:10px; fill:none; cursor:help; }
   .dim { opacity:0.06; }
-  .edge.lit { stroke:#fff; stroke-width:2px; opacity:1; }
+  .node.dim { opacity:0.14; }
+  .node.dim text { opacity:0 !important; }
+  .edge.lit { stroke:#c9d0ff; stroke-opacity:1; stroke-width:2px; opacity:1;
+              filter:drop-shadow(0 0 3px rgba(124,140,255,0.8)); }
   .hidden { display:none !important; }
 
   /* Animated edge flow (chains feel alive) */
   @keyframes flow { to { stroke-dashoffset: -18; } }
   @media (prefers-reduced-motion: no-preference) {
-    .edge-supersedes, .edge-induced, .edge-covers, .edge-touches {
-      stroke-dasharray:6 4;
-    }
-    .edge-supersedes { animation: flow 2.8s linear infinite; }
-    .edge-induced    { stroke-dasharray:2 5; animation: flow 3.4s linear infinite; }
-    .edge-covers     { stroke-dasharray:1 4; animation: flow 4.2s linear infinite; }
-    .edge-touches    { animation: flow 6s linear infinite; }
+    .edge-supersedes { stroke-dasharray:6 4; animation: flow 2.8s linear infinite; }
+    .edge.lit        { stroke-dasharray:6 4; animation: flow 1.2s linear infinite; }
     svg#svg.panning .edge { animation-play-state: paused; }
   }
 
@@ -535,12 +547,22 @@
       <defs>
         <marker id="arrow" viewBox="0 0 10 10" refX="14" refY="5" markerWidth="7"
                 markerHeight="7" orient="auto-start-reverse">
-          <path d="M0 0 L10 5 L0 10 z" fill="#9aa3b8"/>
+          <path d="M0 0 L10 5 L0 10 z" fill="#a5b0ff"/>
         </marker>
         <filter id="nodeShadow" x="-50%" y="-50%" width="200%" height="200%">
           <feDropShadow dx="0" dy="1.5" stdDeviation="2"
                         flood-color="#000" flood-opacity="0.55"/>
         </filter>
+        <filter id="nodeSoft" x="-100%" y="-100%" width="300%" height="300%">
+          <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="b"/>
+          <feComponentTransfer in="b" result="g"><feFuncA type="linear" slope="0.55"/></feComponentTransfer>
+          <feMerge><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+        <radialGradient id="sheen" cx="35%" cy="28%" r="70%">
+          <stop offset="0%" stop-color="#fff" stop-opacity="0.55"/>
+          <stop offset="45%" stop-color="#fff" stop-opacity="0.08"/>
+          <stop offset="100%" stop-color="#fff" stop-opacity="0"/>
+        </radialGradient>
         <filter id="nodeGlow" x="-120%" y="-120%" width="340%" height="340%">
           <feGaussianBlur stdDeviation="3.8" result="blur"/>
           <feFlood flood-color="#ff6b6b" flood-opacity="0.55"/>
@@ -654,38 +676,82 @@ function seedRadialByDegree() {
 }
 
 function forceLayout() {
+  // Fruchterman-Reingold with cooling. The old loop never cooled and capped
+  // each step at 30px for 240 steps, so weakly linked nodes drifted up to
+  // ~7000px out and the first view landed on empty space. Here each step's
+  // move is capped by a temperature that falls to ~0, and gravity grows with
+  // distance, so the graph settles inside roughly the canvas area.
   const { W, H } = canvasSize();
-  const ITER = 240, k = Math.sqrt((W*H) / Math.max(1, DATA.nodes.length));
-  for (let it=0; it<ITER; it++) {
-    for (let a=0; a<DATA.nodes.length; a++) {
+  const N = DATA.nodes.length;
+  if (!N) return;
+  const ITER = 300, cx = W/2, cy = H/2;
+  // ideal edge length; capped so a handful of nodes stays a tight, readable group
+  const k = Math.min(N < 30 ? 70 : 110, 0.9 * Math.sqrt((W*H) / N));
+  // code-graph links (file imports file) pull at a third of the strength, so
+  // the file core does not collapse into one knot
+  const ex = DATA.edges.map(e => [byId[e.source], byId[e.target], e.kind === 'depends' ? 0.33 : 1])
+                       .filter(p => p[0] && p[1]);
+  let temp = Math.min(W, H) / 8;
+  const cool = temp / ITER;
+  for (let it = 0; it < ITER; it++) {
+    DATA.nodes.forEach(n => { n.dx = 0; n.dy = 0; });
+    for (let a = 0; a < N; a++) {
       const na = DATA.nodes[a];
-      for (let b=a+1; b<DATA.nodes.length; b++) {
+      for (let b = a+1; b < N; b++) {
         const nb = DATA.nodes[b];
         let dx = na.x-nb.x, dy = na.y-nb.y;
-        let d = Math.max(0.01, Math.sqrt(dx*dx+dy*dy));
-        const rep = (k*k) / d / 7;
-        dx/=d; dy/=d;
-        na.vx += dx*rep; na.vy += dy*rep;
-        nb.vx -= dx*rep; nb.vy -= dy*rep;
+        const d2 = Math.max(0.01, dx*dx+dy*dy);
+        if (d2 > 4*k*k) continue;            // far pairs barely interact
+        const f = (k*k) / d2;                // = (k^2/d) / d, per unit vector
+        dx *= f; dy *= f;
+        na.dx += dx; na.dy += dy; nb.dx -= dx; nb.dy -= dy;
       }
     }
-    DATA.edges.forEach(e => {
-      const s = byId[e.source], t = byId[e.target];
-      if (!s || !t) return;
-      let dx = t.x-s.x, dy = t.y-s.y;
-      let d = Math.max(0.01, Math.sqrt(dx*dx+dy*dy));
-      const att = (d*d) / k / 80;
-      dx/=d; dy/=d;
-      s.vx += dx*att; s.vy += dy*att;
-      t.vx -= dx*att; t.vy -= dy*att;
+    ex.forEach(([s, t, w]) => {
+      const dx = t.x-s.x, dy = t.y-s.y;
+      const d = Math.max(0.01, Math.sqrt(dx*dx+dy*dy));
+      const f = w * d / k;                   // = (d^2/k) / d
+      s.dx += dx*f; s.dy += dy*f; t.dx -= dx*f; t.dy -= dy*f;
     });
     DATA.nodes.forEach(n => {
-      if (n.pinned) { n.vx = n.vy = 0; return; }
-      n.vx += (W/2 - n.x)*0.002; n.vy += (H/2 - n.y)*0.002;
-      n.x += Math.max(-30, Math.min(30, n.vx)); n.y += Math.max(-30, Math.min(30, n.vy));
-      n.vx *= 0.85; n.vy *= 0.85;
+      if (n.pinned) return;
+      const gx = cx - n.x, gy = cy - n.y;
+      const g = n.degree ? 0.06 : 0.14;       // unlinked nodes stay close in
+      n.dx += gx*g*Math.sqrt(gx*gx+gy*gy)/k; n.dy += gy*g*Math.sqrt(gx*gx+gy*gy)/k;
+      const d = Math.sqrt(n.dx*n.dx + n.dy*n.dy) || 1;
+      const m = Math.min(d, temp);
+      n.x += n.dx/d*m; n.y += n.dy/d*m;
     });
+    temp = Math.max(0.5, temp - cool);
   }
+  // spacing pass: no two shapes closer than their radii plus a gap
+  for (let it = 0; it < 40; it++) {
+    let moved = false;
+    for (let a = 0; a < N; a++) {
+      const na = DATA.nodes[a], ra = nodeRadius(na);
+      for (let b = a+1; b < N; b++) {
+        const nb = DATA.nodes[b];
+        let dx = nb.x-na.x, dy = nb.y-na.y;
+        let min = ra + nodeRadius(nb) + 16;
+        // small graphs: every label is shown to the right of its node, so a
+        // neighbour on the same line must clear the left node's label too
+        if (N <= 60 && Math.abs(dy) < 22) {
+          const left = dx >= 0 ? na : nb;
+          min = Math.max(min, Math.abs(dx) < 1 ? min :
+            nodeRadius(left) + Math.min(42, String(labelFor(left) || '').length) * 6.2 + 14);
+        }
+        const d = Math.sqrt(dx*dx+dy*dy);
+        if (d >= min) continue;
+        if (d < 0.01) { dx = Math.random()-0.5; dy = Math.random()-0.5; }
+        const push = (min - d) / 2 / (Math.sqrt(dx*dx+dy*dy) || 1);
+        if (!na.pinned) { na.x -= dx*push; na.y -= dy*push; }
+        if (!nb.pinned) { nb.x += dx*push; nb.y += dy*push; }
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  DATA.nodes.forEach(n => { n.vx = 0; n.vy = 0; delete n.dx; delete n.dy; });
 }
 
 function radialByTagLayout() {
@@ -761,7 +827,7 @@ const IDE_COLORS = {
 };
 const TYPE_COLORS = {
   decision:   '#7c8cff',
-  file:       '#ffb454',
+  file:       '#6db1ff',
   skill:      '#c084fc',
   reflection: '#38d3c4',
 };
@@ -953,7 +1019,15 @@ function render() {
     if (HUB_IDS.has(n.id)) g.classList.add('hub');
     const fill = colorForLens(n, lens);
     const { el, r } = makeShape(n, fill);
+    g.style.color = fill;
+    if (n.is_superseded) g.classList.add('superseded');
     g.appendChild(el);
+    if (n.type !== 'file') {
+      const sh = el.cloneNode();
+      sh.setAttribute('class', 'sheen');
+      sh.setAttribute('fill', 'url(#sheen)');
+      g.appendChild(sh);
+    }
     addGlyph(g, n, r);
     const tx = document.createElementNS(NS, 'text');
     tx.setAttribute('x', r + 5); tx.setAttribute('y', 4);
@@ -1008,7 +1082,7 @@ function renderLegend() {
     wrap.appendChild(legendItem('#7c8cff', 'decision'));
     wrap.appendChild(legendItem('#ff6b6b', 'protected'));
     wrap.appendChild(legendItem('#6b7280', 'superseded'));
-    wrap.appendChild(legendItem('#ffb454', 'file', 'square'));
+    wrap.appendChild(legendItem(TYPE_COLORS.file, 'file', 'square'));
     wrap.appendChild(legendItem('#c084fc', 'skill', 'diamond'));
     wrap.appendChild(legendItem('#38d3c4', 'reflection', 'hex'));
   } else if (lens === 'ide') {
@@ -1247,6 +1321,8 @@ function applyTransform() {
   viewport.setAttribute('transform', `translate(${t.x},${t.y}) scale(${t.k})`);
   svg.classList.toggle('show-labels',
     t.k >= 1.4 || document.getElementById('alwaysLabels').checked);
+  svg.classList.toggle('far',
+    t.k < 0.9 && !document.getElementById('alwaysLabels').checked);
   updateMiniViewport();
   fadeHero();
 }
@@ -1333,15 +1409,19 @@ function fitToView(margin, opts) {
     const r = nodeRadius(n);
     if (n.x-r < minX) minX = n.x-r;
     if (n.y-r < minY) minY = n.y-r;
-    if (n.x+r > maxX) maxX = n.x+r;
+    // labels sit to the right of the node; count them so the fit never cuts text
+    const lw = opts.initial ? Math.min(42, String(labelFor(n) || '').length) * 6.2 + 6 : 0;
+    if (n.x+r+lw > maxX) maxX = n.x+r+lw;
     if (n.y+r > maxY) maxY = n.y+r;
   });
   const rect = document.getElementById('svgWrap').getBoundingClientRect();
   const cw = rect.width, ch = rect.height;
   const bw = Math.max(1, maxX-minX), bh = Math.max(1, maxY-minY);
   let k = Math.min(6, Math.min((cw-margin*2)/bw, (ch-margin*2)/bh));
-  // Initial-paint floor: don't show the user a wall of tiny dots.
-  if (opts.initial && visible.length >= 4) k = Math.max(k, 1.5);
+  // Initial-paint floor: don't show the user a wall of tiny dots, but never
+  // zoom so far that the graph runs off the canvas edge.
+  const kEdge = Math.min(cw/bw, ch/bh) * 0.96;
+  if (opts.initial && visible.length >= 4) k = Math.max(k, Math.min(kEdge, visible.length > 60 ? 0.35 : 1.5));
   t.k = k;
   t.x = (cw - (minX+maxX) * k) / 2;
   t.y = (ch - (minY+maxY) * k) / 2;

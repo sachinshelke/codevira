@@ -453,11 +453,14 @@ class TestRenderHtml:
         assert "g.classList.add('hub')" in h
 
     def test_initial_fit_zoom_has_floor(self):
-        """First-paint must clamp zoom to >= 1.5 so nodes don't render tiny."""
+        """First paint clamps zoom to >= 1.5 for small graphs so nodes don't
+        render tiny. A graph of more than 60 nodes gets a 0.35 floor instead:
+        at 1.5 a 260-node project opened zoomed into one corner (2026-11-29).
+        The floor never zooms past the canvas edge (kEdge)."""
         h = render_graph_html([{"id": "D1", "decision": "x"}])
         # The fitToView's initial-paint floor lives in the JS body.
         assert "opts.initial" in h
-        assert "Math.max(k, 1.5)" in h
+        assert "Math.max(k, Math.min(kEdge, visible.length > 60 ? 0.35 : 1.5))" in h
         assert "{ initial: true }" in h
 
     def test_default_fit_margin_is_generous(self):

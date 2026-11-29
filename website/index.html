@@ -571,13 +571,13 @@
   <section id="shared" class="center">
     <div class="kicker reveal">New in 4.3</div>
     <h2 class="reveal">One Codevira for every agent</h2>
-    <p class="lede reveal">Run twenty agents across your projects and their worktrees on one local
-    process. Every call names its project, so memory always lands in the right place, and a call
+    <p class="lede reveal">With the opt-in shared daemon, run twenty agents across your projects and their
+    worktrees on one local process. Every call names its project, so memory always lands in the right place, and a call
     that names none is refused.</p>
     <figure class="glance reveal">
       <picture>
         <source srcset="assets/architecture-animated.webp" type="image/webp">
-        <img src="assets/architecture-animated.png" width="1125" height="975" loading="lazy" decoding="async" alt="Animated architecture of Codevira: six AI tools (Claude Code, Cursor, Codex, Antigravity, Claude Desktop and a worktree agent) connect over MCP, hooks and git pre-commit to one codevira process with four parts: a router that binds every call to its project, 36 MCP tools, an enforcement engine with 7 policies, and an incremental code graph. Below sit each project's in-repo .codevira/ memory and the per-machine ~/.codevira home. It plays four scenes: a worktree agent records a decision into its main project's memory; a locked decision blocks an edit; saving a file re-indexes only that file; a call that names no project is refused.">
+        <img src="assets/architecture-animated.png" width="1125" height="975" loading="lazy" decoding="async" alt="Animated architecture of Codevira: six AI tools (Claude Code, Cursor, Codex, Antigravity, Claude Desktop and a worktree agent) connect over MCP, hooks and git pre-commit to one shared codevira daemon (opt-in; by default each AI tool session runs its own process) with four parts: a router that binds every call to its project, 36 MCP tools, an enforcement engine with 7 policies, and an incremental code graph. Below sit each project's in-repo .codevira/ memory and the per-machine ~/.codevira home. It plays four scenes: a worktree agent records a decision into its main project's memory; a locked decision blocks an edit; saving a file re-indexes only that file; a call that names no project is refused.">
       </picture>
     </figure>
     <figure class="glance reveal">
@@ -841,8 +841,8 @@
       <div class="card glass reveal">
         <div class="icon">🧩</div>
         <h3>One Codevira for every agent <span class="tag">4.3</span></h3>
-        <p>Many agents across several projects and their worktrees share <strong>one</strong>
-        local process instead of one each. Every call names its project, so memory never lands
+        <p>Once you opt in, many agents across several projects and their worktrees share <strong>one</strong>
+        local process (the shared daemon) instead of one each. Every call names its project, so memory never lands
         in the wrong one. <code>codevira daemon install</code>, then
         <code>codevira setup --daemon</code>. Opt-in, fully reversible.</p>
       </div>

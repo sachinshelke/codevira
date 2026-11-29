@@ -248,7 +248,7 @@ function scene3(t){
   t=((t%L3)+L3)%L3;
   const k=Math.floor(t/STAGE), tau=t-k*STAGE;
   const S=(n,a,b)=>k===n&&tau>=a&&tau<=b;
-  let g=header('How Codevira works','Every AI tool, one local process, one memory per project, four things it does on every call.');
+  let g=header('How Codevira works','Every AI tool, one shared daemon (opt-in), one memory per project, four things on every call.');
   // ── static wiring ──
   for(let i=0;i<6;i++)g+=poly([[TCX(i),TY+TH],[TCX(i),BUS1]],WIRE,1.5,1);
   g+=poly([[TCX(0),BUS1],[TCX(5),BUS1]],WIRE,1.5,1);

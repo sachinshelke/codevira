@@ -405,12 +405,10 @@ def cmd_init() -> None:
         try:
             from mcp_server.ide_inject import allow_stdio_downgrade, inject_ide_config
 
-            # v3.7.0 (Phase 28): default to ONE user-scope registration so N
-            # projects don't create N codevira entries in the IDE. The single
-            # global server resolves the active project at runtime from the
-            # MCP client's workspace roots. IDEs that can't do project-agnostic
-            # config (Claude Desktop, Antigravity) still get a per-project
-            # entry via inject_ide_config's fallback. Opt out with
+            # "Global" mode (the default) is now only global for Cursor, which
+            # binds from its workspace roots. Claude Code, Claude Desktop and
+            # Antigravity get a per-project --project-dir entry inside
+            # inject_ide_config (D000126): the project is never guessed. Opt out with
             # CODEVIRA_INIT_PER_PROJECT=1 or `codevira init --per-project`.
             import os as _os
 

@@ -233,9 +233,9 @@ codevira setup</pre>
       <tr><td>Codex · Copilot</td><td>read <code>AGENTS.md</code> natively — the decisions are portable, no MCP entry required. <code>codevira setup --daemon</code> additionally writes a <code>[mcp_servers.&lt;name&gt;]</code> table for Codex in <code>~/.codex/config.toml</code></td></tr>
     </table>
     <p>Prefer manual config? Add this stdio entry to the MCP config of a client that reports
-    its workspace roots (Claude Code, Cursor) — codevira resolves the active project from them.
-    For a client that does not, add <code>"--project-dir", "/path/to/project"</code> to
-    <code>args</code>:</p>
+    its workspace roots (Cursor) — codevira resolves the active project from them.
+    For any other client, and for Claude Code (which keeps its settings per project), add
+    <code>"--project-dir", "/path/to/project"</code> to <code>args</code> so the project is pinned, not guessed:</p>
     <pre><span class="c">// e.g. project .mcp.json, .cursor/mcp.json</span>
 {
   <span class="k">"mcpServers"</span>: {
@@ -251,7 +251,7 @@ codevira setup</pre>
     <div class="figure">
       <picture>
         <source srcset="assets/architecture-animated.webp" type="image/webp">
-        <img src="assets/architecture-animated.png" alt="Animated architecture of Codevira: six AI tools (Claude Code, Cursor, Codex, Antigravity, Claude Desktop and a worktree agent) connect over MCP, hooks and git pre-commit to one codevira process with four parts: a router that binds every call to its project, 36 MCP tools, an enforcement engine with 7 policies, and an incremental code graph. Below sit each project's in-repo .codevira/ memory and the per-machine ~/.codevira home. It plays four scenes: a worktree agent records a decision into its main project's memory; a locked decision blocks an edit; saving a file re-indexes only that file; a call that names no project is refused." width="1125" height="975" loading="lazy" decoding="async" style="width:100%;height:auto;border-radius:12px;margin:12px 0">
+        <img src="assets/architecture-animated.png" alt="Animated architecture of Codevira: six AI tools (Claude Code, Cursor, Codex, Antigravity, Claude Desktop and a worktree agent) connect over MCP, hooks and git pre-commit to one shared codevira daemon (opt-in; by default each AI tool session runs its own process) with four parts: a router that binds every call to its project, 36 MCP tools, an enforcement engine with 7 policies, and an incremental code graph. Below sit each project's in-repo .codevira/ memory and the per-machine ~/.codevira home. It plays four scenes: a worktree agent records a decision into its main project's memory; a locked decision blocks an edit; saving a file re-indexes only that file; a call that names no project is refused." width="1125" height="975" loading="lazy" decoding="async" style="width:100%;height:auto;border-radius:12px;margin:12px 0">
       </picture>
     </div>
     <pre>codevira daemon install                 <span class="c"># macOS: start at login, restart on crash</span>

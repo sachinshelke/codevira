@@ -295,7 +295,9 @@ No data migration: existing `.codevira/decisions.jsonl` and
   from filling with dirs you never chose. To restore the old
   track-everything behavior set `CODEVIRA_AUTO_ADOPT=1`; existing stray dirs are
   left untouched (a future `codevira untrack` will clean them up).
-- **Single user-scope MCP registration.** `codevira init` registers ONE
+- **Single user-scope MCP registration (superseded in 4.3.0: Claude Code,
+  Claude Desktop and Antigravity now get a per-project entry that pins
+  `--project-dir`; only Cursor keeps one shared entry).** `codevira init` registered ONE
   user-scope `codevira` server that resolves the active project from your
   editor's workspace roots at runtime, instead of a per-project entry — so N
   projects no longer create N codevira entries. Re-running `init` now also

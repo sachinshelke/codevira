@@ -31,8 +31,8 @@ their docs before deciding.
 
 You decide something in Claude Code, then ask the same question in Cursor on the
 same project: both read the same decision log. Project B has separate memory.
-By default one stdio server serves all projects (it resolves the project from the
-client's workspace roots); the opt-in shared daemon
+By default each AI tool session runs its own stdio server for its project (the project
+is pinned in the entry, never guessed); the opt-in shared daemon
 (`codevira daemon install`, `codevira setup --daemon`) serves every agent and
 project from one local process.
 

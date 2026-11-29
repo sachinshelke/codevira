@@ -885,8 +885,10 @@ def _build_global_server_config(cmd_path: str, python_exe: str) -> dict:
     """
     Build the MCP server config dict for global mode (v1.6).
 
-    Global mode: no project path — the server detects the project from cwd
-    when each AI tool opens a project. Works for every project automatically.
+    Global mode: no project path. The server binds from the client's MCP
+    workspace roots (project_binding.py). Only Cursor gets this shape now;
+    Claude Code, Claude Desktop and Antigravity are pinned per project with
+    --project-dir, because the project is never guessed (D000126, D00014J).
     """
     is_python_fallback = cmd_path == python_exe
     if is_python_fallback:

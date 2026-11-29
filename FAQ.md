@@ -74,7 +74,7 @@ codevira init       # opt-in for this project; writes .codevira/, AGENTS.md and 
 
 You register the MCP server **once**, not per project. Since v3.7.0 `codevira init` (and `codevira setup`) writes a single **user-scope** server that resolves the active project from your editor's workspace at runtime — so N projects don't create N codevira entries in your IDE.
 
-But you **do** run `codevira init` once in each repo you want tracked. As of v3.7.0 that's the explicit opt-in: codevira tracks **only** projects you've `init`-ed. A project you merely open in your editor stays **inert** — its tools return a "run `codevira init`" hint and nothing is written — so `~/.codevira/projects/` never fills with projects you never chose. `init` scaffolds that project's `.codevira/` and detects its languages. Want a per-project MCP entry instead of the shared one (e.g. an IDE that can't advertise workspace roots)? Run `codevira init --per-project`. Want the old track-everything behavior? Set `CODEVIRA_AUTO_ADOPT=1`.
+But you **do** run `codevira init` once in each repo you want tracked. As of v3.7.0 that's the explicit opt-in: codevira tracks **only** projects you've `init`-ed. A project you merely open in your editor stays **inert** — its tools return a "run `codevira init`" hint and nothing is written — so `~/.codevira/projects/` never fills with projects you never chose. `init` scaffolds that project's `.codevira/` and detects its languages. Want a per-project MCP entry for every tool (e.g. an IDE that can't advertise workspace roots)? Run `codevira init --per-project`. Want the old track-everything behavior? Set `CODEVIRA_AUTO_ADOPT=1`.
 
 ### Do I need to run the indexer every time?
 
@@ -276,7 +276,7 @@ Yes. If the roadmap doesn't exist, `get_roadmap()` auto-creates a minimal Phase 
 
 ### Why is my agent reading the roadmap from a different project?
 
-As of **v3.7.0** codevira registers ONE user-scope server (a single constant `codevira` entry) that resolves the active project from your editor's workspace roots at runtime — so this cross-workspace bleed shouldn't happen. If it does, your client isn't advertising workspace roots. Two fixes:
+Codevira never guesses the project. Claude Code, Claude Desktop and Antigravity get a per-project entry that pins `--project-dir`; Cursor gets one shared entry that binds from the editor's workspace roots. If a Cursor-style shared entry shows the wrong project, your client isn't advertising workspace roots. Two fixes:
 
 - **Pin explicitly** — set `CODEVIRA_PROJECT_DIR=/path/to/project` in that server's `env` (or run with `--project-dir`), which overrides roots resolution.
 - **Per-project entries** — run `codevira init --per-project` (or `CODEVIRA_INIT_PER_PROJECT=1`) to register a distinct server per project instead of the shared one.

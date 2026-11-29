@@ -323,6 +323,41 @@
   .rr{color:#ff8585}.gg{color:#69d39a}.yy{color:#ffd166}.dd{color:#7d879c}.bb{color:#6db1ff}.vv{color:#a5afff}
 
   /* graph demo */
+  /* ---- memory layers ---- */
+  .mflow{display:flex;align-items:stretch;gap:0;margin-top:44px;flex-wrap:nowrap}
+  .mflow .mstage{flex:1;padding:16px 18px;text-align:center;min-width:0}
+  .mflow .mstage b{display:block;font-size:14px;font-weight:600}
+  .mflow .mstage span{display:block;font-size:12.5px;color:var(--dim);margin-top:4px;line-height:1.45}
+  .mflow .mstage code{font-family:var(--mono);font-size:11.5px}
+  .mflow .marrow{flex:0 0 56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font:500 10px var(--mono);color:var(--dim)}
+  .mflow .marrow svg{width:48px;height:10px;overflow:visible}
+  .mflow .marrow line{stroke:var(--violet);stroke-width:1.6;stroke-dasharray:3 6;animation:gflow 1.1s linear infinite}
+  .mflow .marrow path{fill:var(--violet)}
+  @media(max-width:760px){.mflow{flex-direction:column}.mflow .marrow{flex:0 0 34px}.mflow .marrow svg{transform:rotate(90deg);width:28px}}
+  .mlayers{display:flex;flex-direction:column;gap:12px;margin-top:22px}
+  .mlayer{display:grid;grid-template-columns:230px 1fr 270px;gap:22px;align-items:center;padding:20px 24px;position:relative;overflow:hidden;cursor:default}
+  .mlayer::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--lc)}
+  .mlayer::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .3s;
+       background:linear-gradient(90deg,color-mix(in srgb,var(--lc) 14%,transparent),transparent 60%)}
+  .mlayer:hover::after{opacity:1}
+  .mlayer .mname{display:flex;align-items:center;gap:12px}
+  .mlayer .mdot{width:38px;height:38px;border-radius:11px;flex:none;display:grid;place-items:center;
+       background:color-mix(in srgb,var(--lc) 18%,transparent);border:1px solid color-mix(in srgb,var(--lc) 45%,transparent);color:var(--lc)}
+  .mlayer .mdot svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .mlayer h3{font-size:16px;font-weight:600;line-height:1.2}
+  .mlayer .like{font-size:12px;color:var(--dim);margin-top:3px}
+  .mlayer p{font-size:13.5px;color:var(--dim);line-height:1.6}
+  .mlayer p strong{color:var(--text);font-weight:600}
+  .mlayer .mmeta{font:500 11.5px var(--mono);color:var(--dim);display:flex;flex-direction:column;gap:5px}
+  .mlayer .mmeta div{display:flex;gap:8px}
+  .mlayer .mmeta i{font-style:normal;opacity:.65;flex:0 0 52px}
+  .mlayer .mmeta code{color:var(--text);font-family:var(--mono);overflow-wrap:anywhere;line-height:1.5}
+  .mlayer .life{display:inline-block;width:100%;height:4px;border-radius:2px;margin-top:2px;background:var(--glass-edge);position:relative;overflow:hidden}
+  .mlayer .life b{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--lc)}
+  @media(max-width:880px){.mlayer{grid-template-columns:1fr;gap:12px}}
+  .mnote{font-size:13px;color:var(--dim);margin-top:18px;text-align:center;line-height:1.6}
+  .mnote code{font-family:var(--mono);font-size:12px}
+  @media(prefers-reduced-motion:reduce){.mflow .marrow line{animation:none}}
   /* ---- interactive decision graph (mini `codevira graph`) ---- */
   .graphbox{margin-top:44px;display:grid;grid-template-columns:1fr 320px;gap:0;overflow:hidden;position:relative}
   @media(max-width:880px){.graphbox{grid-template-columns:1fr}}
@@ -464,6 +499,7 @@
     <div class="links">
       <a href="#story">Why</a>
       <a href="#how">How it works</a>
+      <a href="#layers">Memory</a>
       <a href="#graph">The graph</a>
       <a href="#integrate">Integrate</a>
       <a href="#faq">FAQ</a>
@@ -627,6 +663,74 @@
         <pre id="howpre"></pre>
       </div>
     </div>
+  </section>
+
+  <!-- MEMORY LAYERS -->
+  <section id="layers">
+    <div class="kicker reveal">How memory works</div>
+    <h2 class="reveal">Four layers, like a mind</h2>
+    <p class="lede reveal">Your agent's context window forgets everything when the session ends.
+    Codevira keeps four kinds of memory on disk, the way people do: a short-term scratchpad,
+    a diary of what happened, the facts you settled, and the know-how you built.</p>
+
+    <div class="mflow glass reveal" aria-label="How memory flows between layers">
+      <div class="mstage"><b>Your agent works</b><span>edits, commands and commits are captured by hooks</span></div>
+      <div class="marrow" aria-hidden="true"><svg viewBox="0 0 48 10"><line x1="0" y1="5" x2="40" y2="5"/><path d="M40 1l8 4-8 4z"/></svg>capture</div>
+      <div class="mstage"><b>Working memory</b><span>ranked by importance, recency and use; fades in hours</span></div>
+      <div class="marrow" aria-hidden="true"><svg viewBox="0 0 48 10"><line x1="0" y1="5" x2="40" y2="5"/><path d="M40 1l8 4-8 4z"/></svg>promote</div>
+      <div class="mstage"><b>Long-term memory</b><span>episodic, semantic and procedural; conflict-checked before it is written</span></div>
+      <div class="marrow" aria-hidden="true"><svg viewBox="0 0 48 10"><line x1="0" y1="5" x2="40" y2="5"/><path d="M40 1l8 4-8 4z"/></svg>recall</div>
+      <div class="mstage"><b>Next session</b><span><code>get_session_context</code> hands back a brief of about 500 tokens</span></div>
+    </div>
+
+    <div class="mlayers">
+      <div class="mlayer glass reveal" style="--lc:var(--amber)">
+        <div class="mname"><div class="mdot"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="5"/></svg></div>
+          <div><h3>Working memory</h3><div class="like">short-term, like a notepad</div></div></div>
+        <p>What the agent is noticing and trying <strong>right now</strong>. Filled automatically from its edits and commands. Each note scores by importance &times; e<sup>&minus;hours/6</sup> plus how often it is used, so stale notes sink. The ones that prove useful get promoted.</p>
+        <div class="mmeta">
+          <div><i>lives</i><code>.codevira-cache/working.jsonl</code></div>
+          <div><i>tools</i><code>working_add<br>working_promote</code></div>
+          <div><i>keeps</i><span>hours (one machine)</span></div>
+          <span class="life"><b style="width:12%"></b></span>
+        </div>
+      </div>
+      <div class="mlayer glass reveal" style="--lc:var(--blue)">
+        <div class="mname"><div class="mdot"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></div>
+          <div><h3>Episodic memory</h3><div class="like">what happened, and when</div></div></div>
+        <p>A diary of every session: what was done, what changed, what comes next. Plus the <strong>fix history</strong> read from your <code>fix:</code> commits, so a bug fixed once is recognised if it comes back.</p>
+        <div class="mmeta">
+          <div><i>lives</i><code>.codevira/sessions.jsonl</code></div>
+          <div><i>tools</i><code>write_session_log<br>get_session_context</code></div>
+          <div><i>keeps</i><span>permanent</span></div>
+          <span class="life"><b style="width:100%"></b></span>
+        </div>
+      </div>
+      <div class="mlayer glass reveal" style="--lc:var(--violet)">
+        <div class="mname"><div class="mdot"><svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.3"/><circle cx="18" cy="7" r="2.3"/><circle cx="12" cy="17.5" r="2.3"/><path d="M8.2 7.6h7.6M7.2 9l3.7 6.5M16.8 9l-3.7 6.5"/></svg></div>
+          <div><h3>Semantic memory</h3><div class="like">the facts you settled</div></div></div>
+        <p>Decisions and <strong>why</strong> they were made, with tags, the files they govern and what replaced them. Lock one with <code>do_not_revert</code> and edits that undo it are blocked. The code graph adds who calls what.</p>
+        <div class="mmeta">
+          <div><i>lives</i><code>.codevira/decisions.jsonl</code></div>
+          <div><i>tools</i><code>record_decision<br>search_decisions</code></div>
+          <div><i>keeps</i><span>permanent, until superseded</span></div>
+          <span class="life"><b style="width:100%"></b></span>
+        </div>
+      </div>
+      <div class="mlayer glass reveal" style="--lc:#2fbf71">
+        <div class="mname"><div class="mdot"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h9M5 18h5"/><path d="m15 16 2 2 4-4"/></svg></div>
+          <div><h3>Procedural memory</h3><div class="like">know-how, like a habit</div></div></div>
+        <p>Reusable procedures such as &ldquo;how we release here&rdquo;. Skills that keep working rise in search; ones that fail 5 times in a row or go unused for 90 days retire on their own.</p>
+        <div class="mmeta">
+          <div><i>lives</i><code>.codevira/skills.jsonl</code></div>
+          <div><i>tools</i><code>record_skill<br>get_skill</code></div>
+          <div><i>keeps</i><span>while it keeps working</span></div>
+          <span class="life"><b style="width:70%"></b></span>
+        </div>
+      </div>
+    </div>
+    <p class="mnote reveal">Every record also carries <strong>provenance</strong> (which tool, which machine, when) through <code>origin_of</code>.
+    &ldquo;Semantic&rdquo; here means facts and their reasons, found by keywords and tags. No embeddings, no cloud: it is plain files in your repo.</p>
   </section>
 
   <!-- GRAPH -->

@@ -1020,7 +1020,8 @@
         <p class="tabnote">Fully reversible: <code style="font-family:var(--mono)">codevira uninstall</code> removes every system write.</p>
       </div>
       <div class="tabpane" id="p-claude">
-        <div class="codecard"><pre><span class="cm">// ~/.claude.json  — one entry per project, pinned to its folder</span>
+        <div class="codecard"><pre><span class="cm">// ~/.claude.json  — written for you by `codevira init`; you never type this.
+// The path is how the server knows which project it is serving: it never guesses.</span>
 {
   <span class="bb">"projects"</span>: {
     <span class="bb">"/path/to/my-project"</span>: {
@@ -1035,7 +1036,7 @@
     }
   }
 }</pre></div>
-        <p class="tabnote">One entry per project, pinned with <code style="font-family:var(--mono)">--project-dir</code> — a project-less entry out-ranks scoped ones and can bind a session to the wrong project, so setup removes it. Claude Code also gets lifecycle hooks (SessionStart / UserPromptSubmit / PreToolUse / PostToolUse / Stop) — that's where enforcement lives. With <code style="font-family:var(--mono)">setup --daemon</code> the entry becomes <code style="font-family:var(--mono)">{"type": "http", "url": "http://127.0.0.1:7117/mcp", "headers": {…}}</code> instead.</p>
+        <p class="tabnote">Why a path, if the server can detect the project? Detection (asking the editor for its open folder) is best-effort and only arrives after the session starts; a wrong or late answer can write one project's decisions into another's memory. Claude Code already keeps settings per project, so codevira pins each one instead of guessing. So each project gets its own entry, pinned with <code style="font-family:var(--mono)">--project-dir</code>. Even with the shared daemon (one process for every project) the entry still names the project. A project-less entry out-ranks scoped ones and can bind a session to the wrong project, so setup removes it. Claude Code also gets lifecycle hooks (SessionStart / UserPromptSubmit / PreToolUse / PostToolUse / Stop) — that's where enforcement lives. With <code style="font-family:var(--mono)">setup --daemon</code> the entry becomes <code style="font-family:var(--mono)">{"type": "http", "url": "http://127.0.0.1:7117/mcp", "headers": {…}}</code> instead.</p>
       </div>
       <div class="tabpane" id="p-cursor">
         <div class="codecard"><pre><span class="cm">// ~/.cursor/mcp.json  — one user-level entry for every project</span>

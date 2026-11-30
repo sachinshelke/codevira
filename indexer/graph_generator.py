@@ -6,6 +6,8 @@ import json
 import os
 import sqlite3
 import subprocess
+import threading
+import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
@@ -275,7 +277,34 @@ _SKIP_DIRS = frozenset(
 )
 
 
+# path -> (mtime_ns, size, inode, sha256, hashed_at_ns). A long-lived server
+# rescans the whole project on every save; without this every pass re-read
+# every source file (2.2 s of a 3.5 s no-change pass on a 6k-file repo).
+_HASH_CACHE: dict[str, tuple[int, int, int, str, int]] = {}
+_HASH_CACHE_MAX = 200_000
+_HASH_CACHE_LOCK = threading.Lock()
+# Git's "racy" rule: a file modified this close to when it was hashed may
+# change again within the same timestamp tick, so it is always re-read.
+_RACY_NS = 2_000_000_000
+
+
 def _file_sha256(abs_path: str) -> str | None:
+    """SHA-256 of a file, re-read only when its size, mtime or inode changed."""
+    try:
+        st = os.stat(abs_path)
+    except OSError:
+        return None
+    with _HASH_CACHE_LOCK:
+        hit = _HASH_CACHE.get(abs_path)
+    if (
+        hit is not None
+        and hit[0] == st.st_mtime_ns
+        and hit[1] == st.st_size
+        and hit[2] == st.st_ino
+        and st.st_mtime_ns + _RACY_NS < hit[4]
+    ):
+        return hit[3]
+    hashed_at = time.time_ns()
     h = hashlib.sha256()
     try:
         with open(abs_path, "rb") as f:
@@ -283,7 +312,18 @@ def _file_sha256(abs_path: str) -> str | None:
                 h.update(chunk)
     except OSError:
         return None
-    return h.hexdigest()
+    digest = h.hexdigest()
+    with _HASH_CACHE_LOCK:
+        if len(_HASH_CACHE) >= _HASH_CACHE_MAX:
+            _HASH_CACHE.clear()
+        _HASH_CACHE[abs_path] = (
+            st.st_mtime_ns,
+            st.st_size,
+            st.st_ino,
+            digest,
+            hashed_at,
+        )
+    return digest
 
 
 def walk_source_files(

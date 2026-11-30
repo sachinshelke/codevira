@@ -197,11 +197,23 @@ def _check_search_deps() -> bool:
 
 
 def _compute_hash(file_path: Path) -> str:
-    hasher = hashlib.sha256()
-    with open(file_path, "rb") as f:
-        for chunk in iter(lambda: f.read(4096), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
+    """SHA-256 of a file. Raises FileNotFoundError if it is gone.
+
+    Shares graph_generator's stat-keyed cache, so an unchanged file is not
+    re-read on every rescan.
+    """
+    from indexer.graph_generator import _file_sha256
+
+    digest = _file_sha256(str(file_path))
+    if digest is None:
+        if not Path(file_path).exists():
+            raise FileNotFoundError(str(file_path))
+        hasher = hashlib.sha256()  # unreadable for another reason: surface it
+        with open(file_path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                hasher.update(chunk)
+        return hasher.hexdigest()
+    return digest
 
 
 def _warn_zero_chunks(
@@ -315,8 +327,13 @@ def _get_changed_files(db: SQLiteGraph) -> list[tuple[str, str]]:
     extensions = config.get("file_extensions", [".py", ".ts", ".tsx", ".go", ".rs"])
     skip_dirs = config.get("skip_dirs", ["node_modules", ".venv", "__pycache__"])
 
+    # Once per pass: resolving the root per file cost 1.5 s on a 6k-file
+    # repo, and one query for every stored hash beats one query per file.
+    root = _project_root()
+    stored = db.get_all_file_hashes()
+
     for watch_dir in watched_dirs:
-        watch_path = _project_root() / watch_dir
+        watch_path = root / watch_dir
         if not watch_path.exists():
             continue
 
@@ -329,12 +346,12 @@ def _get_changed_files(db: SQLiteGraph) -> list[tuple[str, str]]:
         try:
             for p in _iter_source_candidates(watch_path, extensions, skip_dirs):
                 try:
-                    rel_path = str(p.relative_to(_project_root()))
+                    rel_path = str(p.relative_to(root))
                     if rel_path in seen_paths:
                         continue
                     seen_paths.add(rel_path)
                     current_hash = _compute_hash(p)
-                    stored_hash = db.get_file_hash(rel_path)
+                    stored_hash = stored.get(rel_path)
 
                     if current_hash != stored_hash:
                         changed.append((rel_path, current_hash))

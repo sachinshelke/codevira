@@ -692,6 +692,19 @@ def _upgrade_check_interval() -> float:
         return DEFAULT_UPGRADE_CHECK_S
 
 
+def _reconcile_clients() -> None:
+    """Once per install: update AI-tool entries to what this version writes."""
+    from mcp_server.setup_daemon import reconcile_after_upgrade
+
+    summary = reconcile_after_upgrade()
+    if summary and summary["files_changed"]:
+        print(
+            f"Updated codevira entries in {summary['files_changed']} AI-tool "
+            f"config file(s) for {summary['projects']} project(s); backups kept.",
+            flush=True,
+        )
+
+
 def watch_for_upgrade(
     on_upgrade: Callable[[str, str], None],
     stop: threading.Event,
@@ -856,6 +869,11 @@ def run_daemon(port: int = DEFAULT_PORT) -> int:
         args=(_on_upgrade, stop_watch),
         daemon=True,
         name="codevira-daemon-upgrade-watch",
+    ).start()
+    threading.Thread(
+        target=_reconcile_clients,
+        daemon=True,
+        name="codevira-daemon-reconcile",
     ).start()
     threading.Thread(
         target=keep_log_bounded,

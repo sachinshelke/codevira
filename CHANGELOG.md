@@ -183,7 +183,18 @@ reloads: a 4.2.0 server still running keeps the old behaviour.
 - `setup --daemon` also removes the project-less `codevira` entry older setups
   wrote for Claude Desktop. It ran in limited mode (no project), and left in
   place it kept Claude Desktop starting a process of its own beside the daemon.
-  `--no-daemon` still restores the file byte for byte.
+  It converts only Claude Desktop entries a project already had and adds none:
+  Desktop chat has no project folder, so one relay per project only added
+  processes. `--no-daemon` still restores the file byte for byte.
+- **Upgrades keep your AI tools' entries current by themselves.** When the
+  shared daemon starts on a newly installed codevira (it restarts itself after
+  `pipx upgrade`), it runs the equivalent of `setup --daemon --all-projects`
+  once, for projects not switched back with `--no-daemon`: same backups, and
+  files already right are left untouched. `CODEVIRA_NO_AUTO_RECONCILE=1` turns
+  it off.
+- **A codevira process left over from before an upgrade exits by itself**
+  within a minute (`CODEVIRA_STALE_CHECK_S`, `0` to disable). Such a process
+  already refused every call; it only held memory until the AI tool restarted.
 - **`codevira connect --project <path>`**: a small stdio bridge to the shared
   daemon for clients that can only launch a command (Claude Desktop). It starts
   the daemon if needed and reports a daemon that is down as an error instead of

@@ -55,6 +55,7 @@ except ImportError:
     raise
 
 import json
+import threading
 
 
 from mcp_server.tools.graph import (
@@ -2209,6 +2210,44 @@ def run_startup_git_fix_scan() -> None:
             safe_log_crash(e, context="startup git fix-history scan")
 
 
+STALE_CHECK_ENV = "CODEVIRA_STALE_CHECK_S"
+
+
+def _start_stale_exit_watch() -> "threading.Event | None":
+    """Exit this server once codevira is reinstalled or upgraded under it.
+
+    A replaced process already refuses every tool call (``codevira_upgraded``),
+    so it serves nothing; left running it only held memory until the user
+    happened to restart the AI tool that started it, and showed up as one more
+    stray codevira process. The tool starts a fresh server on next use.
+    """
+    import logging
+    import os
+    import threading
+
+    logger = logging.getLogger("codevira.server")
+    try:
+        interval = float(os.environ.get(STALE_CHECK_ENV, "60"))
+    except ValueError:
+        interval = 60.0
+    if interval <= 0:
+        return None
+    stop = threading.Event()
+
+    def _watch() -> None:
+        while not stop.wait(interval):
+            if _code_identity.replaced():
+                logger.warning(
+                    "codevira was reinstalled under this server; exiting so the "
+                    "AI tool starts the new version"
+                )
+                os._exit(0)
+                return
+
+    threading.Thread(target=_watch, daemon=True, name="codevira-stale-exit").start()
+    return stop
+
+
 def main():
     import asyncio
     import logging
@@ -2479,6 +2518,8 @@ def main():
     # status="warming" if the MCP client's per-call timeout is short).
     # Non-search tools unaffected.
 
+    stale_watch = _start_stale_exit_watch()
+
     async def _run():
         async with mcp.server.stdio.stdio_server() as (read_stream, write_stream):
             await server.run(
@@ -2490,6 +2531,8 @@ def main():
     try:
         asyncio.run(_run())
     finally:
+        if stale_watch is not None:
+            stale_watch.set()
         if watcher is not None:
             watcher.stop()
 

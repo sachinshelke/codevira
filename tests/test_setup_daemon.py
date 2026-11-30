@@ -1061,3 +1061,66 @@ def test_loopback_client_ignores_proxy_env(monkeypatch):
         assert seen == []
     finally:
         proxy.shutdown()
+
+
+# ── Claude Desktop gets no per-project fan-out; reconcile after upgrade ──────
+
+
+def test_daemon_switch_adds_no_desktop_entry_for_a_project_it_lacked(env, monkeypatch):
+    """Desktop chat has no project: only an entry it already had is converted,
+    and the useless project-less one is removed (D000152)."""
+    _detect(monkeypatch, "claude_desktop")
+    p = _fixtures(env)
+    d = _load(p["desktop"])
+    d["mcpServers"] = {
+        "codevira": {
+            "command": CMD,
+            "args": [],
+            "env": {"CODEVIRA_IDE": "claude_desktop"},
+        },
+        "fs": {"command": "npx", "args": ["fs"]},
+    }
+    _w(p["desktop"], d)
+    _run(True, [env.proj])
+    m = _load(p["desktop"])["mcpServers"]
+    assert [k for k in m if k.startswith("codevira")] == []
+    assert m["fs"] == {"command": "npx", "args": ["fs"]}
+
+
+def test_reconcile_after_upgrade_runs_once_per_install(env, monkeypatch):
+    _detect(monkeypatch, "claude")
+    p = _fixtures(env)
+    _run(True, [env.proj])  # opted in on record
+    monkeypatch.setattr(sd, "registered_projects", lambda: [str(env.proj)])
+    sig = {"v": "4.3.0|1|1|1"}
+    monkeypatch.setattr("mcp_server._code_identity.signature", lambda: sig["v"])
+    # Something reverted one entry by hand: reconcile puts it back.
+    d = _load(p["claude"])
+    d["projects"][str(env.proj)]["mcpServers"]["codevira-proj"] = _stdio(
+        env.proj, "claude_code"
+    )
+    _w(p["claude"], d)
+    out = sd.reconcile_after_upgrade()
+    assert out is not None and out["files_changed"] >= 1
+    e = _load(p["claude"])["projects"][str(env.proj)]["mcpServers"]["codevira-proj"]
+    assert e["type"] == "http"
+    assert sd.reconcile_after_upgrade() is None  # same install: nothing to do
+    sig["v"] = "4.3.1|2|2|2"
+    assert sd.reconcile_after_upgrade() is not None  # new install: runs again
+
+
+def test_reconcile_does_nothing_without_opt_in(env, monkeypatch):
+    _detect(monkeypatch, "claude")
+    p = _fixtures(env)
+    before = p["claude"].read_bytes()
+    monkeypatch.setattr(sd, "registered_projects", lambda: [str(env.proj)])
+    assert sd.reconcile_after_upgrade() is None
+    assert p["claude"].read_bytes() == before
+
+
+def test_reconcile_can_be_disabled(env, monkeypatch):
+    _detect(monkeypatch, "claude")
+    _fixtures(env)
+    _run(True, [env.proj])
+    monkeypatch.setenv(sd.RECONCILE_ENV, "1")
+    assert sd.reconcile_after_upgrade() is None

@@ -51,6 +51,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -63,6 +64,8 @@ from typing import Any
 
 from mcp_server import codex_toml
 from mcp_server import ide_inject as _ide
+
+logger = logging.getLogger(__name__)
 
 CLIENTS = ("claude", "cursor", "antigravity", "claude_desktop", "codex")
 _LABELS = {
@@ -467,6 +470,12 @@ def _desktop_surfaces(root: str, ctx: Ctx) -> list[Surface]:
             and _entry_project(v) is None
         ]:
             ch += _put(d, None, k, None, root)
+        # Convert only an entry this project already had in Claude Desktop.
+        # Desktop chat has no notion of a project folder, so adding one relay
+        # per project (each a ~22 MB process, each exposing every tool again)
+        # gave the user N processes and nothing they had asked for (D000152).
+        if _pinned_key(m, root, "") == "":
+            return ch
         return ch + _put(d, None, name, ctx.desktop(root), root)
 
     def revert(d: dict) -> list[dict]:
@@ -1263,6 +1272,62 @@ def _reverted_explicitly(root: Path) -> bool:
             except (KeyError, TypeError):
                 continue
     return bool(state)
+
+
+RECONCILE_ENV = "CODEVIRA_NO_AUTO_RECONCILE"
+
+
+def _reconcile_marker() -> Path:
+    from mcp_server.paths import get_global_home
+
+    return Path(get_global_home()) / "daemon" / "reconciled-for"
+
+
+def reconcile_after_upgrade() -> dict[str, Any] | None:
+    """Bring every AI tool's codevira entries in line with this install.
+
+    Runs once per installed package (version + file identity) when the shared
+    daemon starts, which it does by itself after ``pipx upgrade``. Only for a
+    user who opted in to the daemon, and only for projects not switched back
+    with ``--no-daemon``. It is exactly ``setup --daemon --all-projects``:
+    same writers, backups and manifest, and a no-op for files already right.
+    Without it, an upgrade that changes what the right entries are (4.3.0
+    removes Claude Desktop's project-less entry, for one) left the user to
+    find and rerun a command they had no reason to know about.
+
+    Returns a summary, or None when there was nothing to do. Never raises.
+    """
+    if os.environ.get(RECONCILE_ENV) == "1":
+        return None
+    try:
+        from mcp_server._code_identity import signature
+
+        sig = signature() or ""
+        marker = _reconcile_marker()
+        try:
+            if marker.read_text(encoding="utf-8").strip() == sig:
+                return None
+        except OSError:
+            pass
+        if not daemon_mode_active():
+            return None
+        projects = [
+            Path(p) for p in registered_projects() if daemon_mode_active(Path(p))
+        ]
+        results, _notes = enable_daemon(projects) if projects else ([], [])
+        changed = [r for r in results if getattr(r, "status", "") == "written"]
+        failed = [r for r in results if getattr(r, "status", "") == "failed"]
+        if not failed:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(sig + "\n", encoding="utf-8")
+        return {
+            "projects": len(projects),
+            "files_changed": len(changed),
+            "files_failed": len(failed),
+        }
+    except Exception as exc:  # noqa: BLE001 - must never stop the daemon
+        logger.warning("automatic client-config update skipped: %s", exc)
+        return None
 
 
 def daemon_mode_active(root: Path | None = None) -> bool:

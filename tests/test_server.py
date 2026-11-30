@@ -791,11 +791,15 @@ class TestServerMain:
 
             main()
 
-            # Verify the thread was spawned
-            mock_thread.assert_called_once()
-            target_fn = (
-                mock_thread.call_args[1].get("target") or mock_thread.call_args[0][0]
-            )
+            # Verify the startup-analysis thread was spawned (main also starts
+            # the stale-exit watch, which is not what this test is about).
+            calls = [
+                c
+                for c in mock_thread.call_args_list
+                if c.kwargs.get("name") != "codevira-stale-exit"
+            ]
+            assert len(calls) == 1, calls
+            target_fn = calls[0].kwargs.get("target") or calls[0].args[0]
 
             # Execute the thread target directly
             target_fn()

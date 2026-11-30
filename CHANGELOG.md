@@ -7,7 +7,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [4.3.0] — 2026-11-27
+## [4.3.0] — 2026-11-30
 
 **Upgrade: this release stops codevira losing memory without telling you.**
 `write_session_log` had been throwing away the decisions, files and next steps

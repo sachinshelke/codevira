@@ -59,7 +59,7 @@ for i in "${!IDE_NAMES[@]}"; do
   DETECTED=$((DETECTED + 1))
 
   # Returns 0 on registered + parseable, 1 on registered with concerns
-  # (e.g. missing CODEVIRA_IDE env on a pre-v3.1.0 install), 2 on
+  # (e.g. no CODEVIRA_IDE env / X-Codevira-IDE header), 2 on
   # broken config (parse fail, missing entry). Only 2 is a hard fail
   # for the gauntlet — 1 is a "should reinject after upgrade" warning.
   result=$(python3 - "$cfg" "$name" <<'EOF'
@@ -128,9 +128,13 @@ for k in matches[:3]:  # cap output at 3 entries — Antigravity often has many
     entry = servers[k]
     cmd = entry.get("command") or entry.get("url") or ""
     env = entry.get("env") or {}
-    has_ide_env = "CODEVIRA_IDE" in env
-    out.append(f"key={k} cmd={cmd[:60]} env.CODEVIRA_IDE={env.get('CODEVIRA_IDE','<missing>')}")
-    if not has_ide_env: warn = True
+    # stdio entries name the tool with env CODEVIRA_IDE; shared-daemon (HTTP)
+    # entries cannot, so they send an X-Codevira-IDE header (4.3.1).
+    hdrs = entry.get("headers") or entry.get("http_headers") or {}
+    ide = env.get("CODEVIRA_IDE") or hdrs.get("X-Codevira-IDE")
+    src = "env.CODEVIRA_IDE" if env.get("CODEVIRA_IDE") else "X-Codevira-IDE"
+    out.append(f"key={k} cmd={cmd[:60]} {src}={ide or '<missing>'}")
+    if not ide: warn = True
 extra = f" (+{len(matches)-3} more)" if len(matches) > 3 else ""
 print(" | ".join(out) + extra)
 sys.exit(1 if warn else 0)
@@ -148,7 +152,8 @@ EOF
         echo "    (no codevira entry found — not yet set up, not a release blocker; run"
         echo "     \`codevira setup --ide $name\` to configure)" ;;
       *)
-        echo "    (env.CODEVIRA_IDE missing — pre-v3.1.0 install; re-run setup after pipx upgrade)" ;;
+        echo "    (tool name missing: no env.CODEVIRA_IDE / X-Codevira-IDE header — re-run"
+        echo "     \`codevira setup\` after pipx upgrade; the daemon does this itself on start)" ;;
     esac
   else
     echo "  ✗ $name → $result"

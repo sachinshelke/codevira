@@ -214,11 +214,23 @@ def test_every_client_gets_its_documented_shape(env, monkeypatch):
     results, _ = _run(True, [env.proj])
     assert not [r for r in results if r.status in ("refused", "failed")]
     root = str(env.proj)
-    hdr = {"Authorization": f"Bearer {TOKEN}", "X-Codevira-Project": root}
+
+    def hdr(ide: str) -> dict:
+        # X-Codevira-IDE (4.3.1): names the tool in each record's provenance;
+        # an HTTP entry cannot pass CODEVIRA_IDE as an env var.
+        return {
+            "Authorization": f"Bearer {TOKEN}",
+            "X-Codevira-Project": root,
+            "X-Codevira-IDE": ide,
+        }
 
     c = _load(p["claude"])
     scoped = c["projects"][root]["mcpServers"]
-    assert scoped["codevira-proj"] == {"type": "http", "url": URL, "headers": hdr}
+    assert scoped["codevira-proj"] == {
+        "type": "http",
+        "url": URL,
+        "headers": hdr("claude_code"),
+    }
     assert (
         scoped["keepme"] == before["claude"]["projects"][root]["mcpServers"]["keepme"]
     )
@@ -237,13 +249,14 @@ def test_every_client_gets_its_documented_shape(env, monkeypatch):
         "headers": {
             "Authorization": f"Bearer {TOKEN}",
             "X-Codevira-Project": "${workspaceFolder}",
+            "X-Codevira-IDE": "cursor",
         },
     }
     assert cur["figma"] == {"url": "https://example.com/mcp"}
     assert _load(p["cursor_proj"]) == {"mcpServers": {"z": {"command": "z"}}}
 
     an = _load(p["anti"])["mcpServers"]
-    assert an["codevira-proj"] == {"serverUrl": URL, "headers": hdr}
+    assert an["codevira-proj"] == {"serverUrl": URL, "headers": hdr("antigravity")}
     assert an["other-tool"] == {"command": "o"}
 
     dk = _load(p["desktop"])
@@ -346,7 +359,7 @@ def _codex_daemon_block(e, name="codevira-proj"):
         f"[mcp_servers.{name}]\n"
         f'url = "{URL}"\n'
         f'http_headers = {{ "Authorization" = "Bearer {TOKEN}", '
-        f'"X-Codevira-Project" = "{e.proj}" }}\n'
+        f'"X-Codevira-Project" = "{e.proj}", "X-Codevira-IDE" = "codex" }}\n'
     )
 
 
@@ -373,6 +386,7 @@ def test_codex_entry_replaces_only_its_own_table(env, monkeypatch):
         "http_headers": {
             "Authorization": f"Bearer {TOKEN}",
             "X-Codevira-Project": str(env.proj),
+            "X-Codevira-IDE": "codex",
         },
     }
     assert t["codevira-other"]["args"] == ["--project-dir", str(env.other)]
@@ -1124,3 +1138,45 @@ def test_reconcile_can_be_disabled(env, monkeypatch):
     _run(True, [env.proj])
     monkeypatch.setenv(sd.RECONCILE_ENV, "1")
     assert sd.reconcile_after_upgrade() is None
+
+
+def test_4_3_0_entries_without_ide_header_are_upgraded(env, monkeypatch):
+    """4.3.1 item 2: a 4.3.0 daemon entry has no X-Codevira-IDE. Rerunning the
+    daemon setup (what the automatic post-upgrade reconcile does) must add it,
+    for Claude Code, Cursor, Antigravity and Codex alike."""
+    _detect(monkeypatch, *ALL, "codex")
+    _fixtures(env)
+    cfg = env.home / ".codex" / "config.toml"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(_codex_before(env), encoding="utf-8")
+    _run(True, [env.proj])
+
+    def strip_ide(obj):
+        if isinstance(obj, dict):
+            return {k: strip_ide(v) for k, v in obj.items() if k != "X-Codevira-IDE"}
+        return obj
+
+    json_files = [
+        f
+        for f in env.home.rglob("*.json")
+        if "X-Codevira-IDE" in f.read_text(encoding="utf-8")
+    ]
+    # Claude Code (~/.claude.json), Cursor and Antigravity carry the header.
+    assert len(json_files) >= 3, json_files
+    for f in json_files:  # downgrade to the 4.3.0 shape
+        f.write_text(json.dumps(strip_ide(_load(f))), encoding="utf-8")
+    codex = [cfg]
+    assert '"X-Codevira-IDE" = "codex"' in cfg.read_text(encoding="utf-8")
+    for f in codex:
+        f.write_text(
+            f.read_text(encoding="utf-8").replace(', "X-Codevira-IDE" = "codex"', ""),
+            encoding="utf-8",
+        )
+    assert not any("X-Codevira-IDE" in f.read_text() for f in json_files + codex)
+
+    results, _ = _run(True, [env.proj])
+    assert not [r for r in results if r.status in ("refused", "failed")]
+    for f in json_files:
+        assert "X-Codevira-IDE" in f.read_text(encoding="utf-8"), f
+    for f in codex:
+        assert '"X-Codevira-IDE" = "codex"' in f.read_text(encoding="utf-8"), f

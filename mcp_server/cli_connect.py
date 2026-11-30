@@ -16,6 +16,7 @@ Stdlib only on purpose: it is spawned per conversation.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import uuid
@@ -57,6 +58,7 @@ class Forwarder:
         # One id per connector process = per client window. Without it every
         # agent on the shared daemon would log under the daemon's one id.
         self.session_id = "connect-" + uuid.uuid4().hex[:12]
+        self.ide = os.environ.get("CODEVIRA_IDE", "").strip()
         self._lock = threading.Lock()
 
     def emit(self, msg: dict) -> None:
@@ -74,6 +76,9 @@ class Forwarder:
             "Authorization": f"Bearer {self.token}",
             "X-Codevira-Project": self.project,
             "X-Codevira-Session": self.session_id,
+            # The Desktop entry sets CODEVIRA_IDE=claude_desktop in this
+            # bridge's env; forward it so the daemon records the right tool.
+            **({"X-Codevira-IDE": self.ide} if self.ide else {}),
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
         }

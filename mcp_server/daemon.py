@@ -26,6 +26,9 @@ Project binding (per request, never per connection — the MCP spec is removing
 sessions and deprecating roots, so nothing may depend on either):
     header ``X-Codevira-Project: /abs/path``  (primary)
     query  ``?project=/abs/path``             (fallback, for URL-only clients)
+Optional per-request headers: ``X-Codevira-Session`` (session id) and
+``X-Codevira-IDE`` (tool name recorded in provenance; stdio uses the
+``CODEVIRA_IDE`` env var instead).
 A request with neither is UNBOUND: every tool answers ``project_not_bound``
 and nothing is read or written. The daemon never falls back to its own cwd.
 
@@ -55,6 +58,7 @@ DEFAULT_PORT = 7117
 BIND_HOST = "127.0.0.1"
 PROJECT_HEADER = "x-codevira-project"
 SESSION_HEADER = "x-codevira-session"
+IDE_HEADER = "x-codevira-ide"
 IDLE_ENV = "CODEVIRA_DAEMON_WATCHER_IDLE_S"
 DEFAULT_WATCHER_IDLE_S = 900.0
 #: How often an un-watchable project (not opted in, watcher disabled) is
@@ -529,6 +533,7 @@ class DaemonGuard:
             return
 
         from mcp_server.paths import (
+            bound_ide,
             bound_project,
             bound_session,
             resolve_request_project,
@@ -538,7 +543,10 @@ class DaemonGuard:
         # Optional: lets each agent keep its own session id on a shared
         # daemon. Absent or unusable -> the existing fallback applies.
         session = _header(scope, SESSION_HEADER.encode())
-        with bound_session(session):
+        # Optional: names the AI tool in each record's provenance (origin.ide).
+        # One process serves every tool, so its env cannot say which one.
+        ide = _header(scope, IDE_HEADER.encode())
+        with bound_session(session), bound_ide(ide):
             if root is None:
                 with bound_project(None, problem):
                     await self.app(scope, receive, send)

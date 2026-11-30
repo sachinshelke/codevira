@@ -7,7 +7,9 @@
 ``codevira setup --no-daemon``  put stdio entries back.
 
 Per-client shape (the daemon names the project per request, so the client
-config must carry it):
+config must carry it). Every HTTP entry also sends ``X-Codevira-IDE`` with the
+tool's name (claude_code / cursor / antigravity / codex), so provenance records
+which tool wrote; Claude Desktop's bridge forwards its CODEVIRA_IDE env:
 
   Claude Code    ~/.claude.json  projects[<root>].mcpServers[<name>]
                  {"type":"http","url":..,"headers":{Authorization, X-Codevira-Project:<root>}}
@@ -20,7 +22,8 @@ config must carry it):
   Antigravity    ~/.gemini/{config,antigravity}/mcp_config.json  mcpServers[<name>]
                  {"serverUrl":..,"headers":{Authorization, X-Codevira-Project:<root>}}
   Claude Desktop claude_desktop_config.json  mcpServers[<name>]  (stdio only)
-                 {"command":<codevira>,"args":["connect","--project",<root>]}
+                 {"command":<codevira>,"args":["connect","--project",<root>],
+                  "env":{"CODEVIRA_IDE":"claude_desktop"}}
   Codex          $CODEX_HOME or ~/.codex/config.toml  [mcp_servers.<name>]
                  url = ..., http_headers = { Authorization, X-Codevira-Project:<root> }
                  One table per project (Codex has no workspace-folder variable).
@@ -259,20 +262,31 @@ class Ctx:
     cmd_path: str
     python_exe: str
 
-    def headers(self, project_value: str) -> dict:
+    def headers(self, project_value: str, ide: str) -> dict:
+        # X-Codevira-IDE names the tool in each record's provenance. A stdio
+        # entry passes CODEVIRA_IDE as an env var; an HTTP entry cannot, and
+        # the daemon's own env is shared by every tool (4.3.1).
         return {
             "Authorization": f"Bearer {self.token}",
             "X-Codevira-Project": project_value,
+            "X-Codevira-IDE": ide,
         }
 
     def claude_code(self, root: str) -> dict:
-        return {"type": "http", "url": self.url, "headers": self.headers(root)}
+        return {
+            "type": "http",
+            "url": self.url,
+            "headers": self.headers(root, "claude_code"),
+        }
 
     def cursor(self) -> dict:
-        return {"url": self.url, "headers": self.headers("${workspaceFolder}")}
+        return {
+            "url": self.url,
+            "headers": self.headers("${workspaceFolder}", "cursor"),
+        }
 
     def antigravity(self, root: str) -> dict:
-        return {"serverUrl": self.url, "headers": self.headers(root)}
+        return {"serverUrl": self.url, "headers": self.headers(root, "antigravity")}
 
     def desktop(self, root: str) -> dict:
         pre = [] if self.cmd_path != self.python_exe else ["-m", "mcp_server"]
@@ -283,7 +297,7 @@ class Ctx:
         }
 
     def codex_block(self, name: str, root: str) -> str:
-        return codex_toml.render_http_block(name, self.url, self.headers(root))
+        return codex_toml.render_http_block(name, self.url, self.headers(root, "codex"))
 
     def codex_stdio_block(self, name: str, root: str) -> str:
         e = self.stdio(root, "codex")

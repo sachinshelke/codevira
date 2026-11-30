@@ -27,10 +27,11 @@ written by Cursor 3 days ago — what would you like to do?"
 
 # Field sources
 
-- ``ide``: read from the ``CODEVIRA_IDE`` env var, which
-  ``ide_inject.py`` writes into each detected IDE's MCP server config.
-  Defaults to ``"unknown"`` when unset (e.g., bare ``codevira`` CLI
-  invocations or pre-v3.1 IDE configs).
+- ``ide``: the shared daemon's per-request ``X-Codevira-IDE`` header
+  (4.3.1; written into each daemon entry by ``setup_daemon.py``), else
+  the ``CODEVIRA_IDE`` env var, which ``ide_inject.py`` writes into each
+  detected IDE's stdio MCP config. Defaults to ``"unknown"`` when neither
+  is set (e.g., bare ``codevira`` CLI invocations or pre-v3.1 configs).
 - ``agent_model``: ``CODEVIRA_AGENT_MODEL`` env var (optional; most
   IDEs don't expose model id to MCP servers in v3.1, so this is
   commonly ``None``).
@@ -149,7 +150,7 @@ def current_origin() -> dict[str, str | None]:
     ``CODEVIRA_IDE`` mid-process sees the override.
     """
     return {
-        "ide": os.environ.get("CODEVIRA_IDE", _IDE_UNKNOWN),
+        "ide": _current_ide(),
         "agent_model": _normalize_agent_model(os.environ.get("CODEVIRA_AGENT_MODEL")),
         "device_id": device_id(),
         # Still written so a 4.0 record stays readable by a 3.x reader
@@ -157,6 +158,22 @@ def current_origin() -> dict[str, str | None]:
         "host_hash": _host_hash(),
         "ts": datetime.now(timezone.utc).isoformat(),
     }
+
+
+def _current_ide() -> str:
+    """The tool making this write: the daemon request's ``X-Codevira-IDE``
+    header first, then the ``CODEVIRA_IDE`` env var (stdio), else unknown.
+
+    The header must win: the shared daemon is one process for every tool, so
+    its own env (if set at all) cannot name the tool behind a request.
+    """
+    try:
+        from mcp_server.paths import current_request_ide
+
+        ide = current_request_ide()
+    except Exception:  # noqa: BLE001 — provenance must never break a write
+        ide = None
+    return ide or os.environ.get("CODEVIRA_IDE", _IDE_UNKNOWN)
 
 
 def writer_id(origin_dict: dict | None) -> str:

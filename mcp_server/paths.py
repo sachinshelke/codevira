@@ -181,6 +181,42 @@ def clean_session_id(raw: str | None) -> str | None:
     return text if _SESSION_ID_RE.fullmatch(text) else None
 
 
+#: Optional per-request tool name (daemon only), from ``X-Codevira-IDE``.
+#: stdio entries name their tool with the ``CODEVIRA_IDE`` env var, but every
+#: HTTP entry shares the daemon's one process env, so without this every record
+#: written through the daemon said ``ide: "unknown"`` (4.3.1).
+_request_ide: ContextVar[str | None] = ContextVar("codevira_request_ide", default=None)
+
+_IDE_RE = re.compile(r"[a-z0-9_-]{1,32}")
+
+
+def clean_ide(raw: str | None) -> str | None:
+    """A client-supplied tool name if it is safe to store, else ``None``.
+
+    Lower-cased; anything outside ``[a-z0-9_-]{1,32}`` is ignored (the env var
+    or ``"unknown"`` then applies) rather than written into provenance.
+    """
+    if raw is None:
+        return None
+    text = raw.strip().lower()
+    return text if _IDE_RE.fullmatch(text) else None
+
+
+def current_request_ide() -> str | None:
+    """The tool the current request named, or ``None`` (always None in stdio)."""
+    return _request_ide.get()
+
+
+@contextlib.contextmanager
+def bound_ide(ide: str | None) -> Iterator[None]:
+    """Carry ``ide`` as the request's tool name for the block (``None`` = unset)."""
+    tok = _request_ide.set(clean_ide(ide))
+    try:
+        yield
+    finally:
+        _request_ide.reset(tok)
+
+
 def current_request_session() -> str | None:
     """The session id the current request declared, or ``None`` (always None in stdio)."""
     return _request_session.get()
@@ -268,7 +304,8 @@ def with_current_project(fn: Callable[..., Any]) -> Callable[..., Any]:
     """
     root = _request_project.get()
     session = _request_session.get()
-    if root is None and session is None:
+    ide = _request_ide.get()
+    if root is None and session is None and ide is None:
         return fn
 
     @functools.wraps(fn)
@@ -278,6 +315,8 @@ def with_current_project(fn: Callable[..., Any]) -> Callable[..., Any]:
                 stack.enter_context(bound_project(root))
             if session is not None:
                 stack.enter_context(bound_session(session))
+            if ide is not None:
+                stack.enter_context(bound_ide(ide))
             return fn(*args, **kwargs)
 
     return _run

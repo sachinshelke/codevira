@@ -826,3 +826,129 @@ def test_label_and_folder_default_to_the_real_install(monkeypatch):
     assert _REAL_DEFAULT_PLIST_PATH() == (
         Path.home() / "Library" / "LaunchAgents" / "com.codevira.daemon.plist"
     )
+
+
+# ── per-request IDE (provenance) ───────────────────────────────────────────
+
+
+async def _record_as(url, token, project, ide, marker):
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamablehttp_client
+
+    headers = {"Authorization": f"Bearer {token}", "X-Codevira-Project": str(project)}
+    if ide is not None:
+        headers["X-Codevira-IDE"] = ide
+    async with streamablehttp_client(url + "/mcp", headers=headers) as (r, w, _):
+        async with ClientSession(r, w) as s:
+            await s.initialize()
+            res = await s.call_tool(
+                "record_decision",
+                {"decision": f"{marker} unique-{marker}-body words", "tags": ["ide"]},
+            )
+            return json.loads(res.content[0].text)
+
+
+def _ide_by_marker(project: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in (project / ".codevira" / "decisions.jsonl").read_text().splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            out[rec.get("decision", "").split()[0]] = (rec.get("origin") or {}).get(
+                "ide", ""
+            )
+    return out
+
+
+class TestIdeHeader:
+    """4.3.1 item 2: records written through the shared daemon named the tool
+    "unknown". stdio entries pass CODEVIRA_IDE as an env var; an HTTP entry
+    cannot, so each daemon entry now sends ``X-Codevira-IDE``."""
+
+    def test_each_client_header_lands_in_origin(self, home, tmp_path, monkeypatch):
+        # The daemon inherits this env. The header must win over it, because
+        # one daemon serves every tool and its own env names none of them.
+        monkeypatch.setenv("CODEVIRA_IDE", "daemon_env_value")
+        info = lc.start(port=0, timeout=30)
+        url, tok = f"http://127.0.0.1:{info['port']}", lc.token()
+        proj = _project(tmp_path / "proj")
+
+        async def go():
+            for ide, mk in [
+                ("claude_code", "mkCC"),
+                ("cursor", "mkCU"),
+                ("antigravity", "mkAG"),
+                ("codex", "mkCX"),
+                ("claude_desktop", "mkCD"),
+            ]:
+                await _record_as(url, tok, proj, ide, mk)
+
+        asyncio.run(go())
+        got = _ide_by_marker(proj)
+        assert got["mkCC"] == "claude_code"
+        assert got["mkCU"] == "cursor"
+        assert got["mkAG"] == "antigravity"
+        assert got["mkCX"] == "codex"
+        assert got["mkCD"] == "claude_desktop"
+
+    @pytest.mark.parametrize("bad", ["has space", "x" * 100, "semi;colon", "../x"])
+    def test_unusable_ide_header_is_ignored(self, home, tmp_path, monkeypatch, bad):
+        monkeypatch.delenv("CODEVIRA_IDE", raising=False)
+        info = lc.start(port=0, timeout=30)
+        url, tok = f"http://127.0.0.1:{info['port']}", lc.token()
+        proj = _project(tmp_path / "proj")
+        asyncio.run(_record_as(url, tok, proj, bad, "mkBad"))
+        assert _ide_by_marker(proj)["mkBad"] == "unknown"
+
+    def test_bound_ide_beats_env_and_reaches_worker_threads(self, monkeypatch):
+        import threading
+
+        from mcp_server.storage import origin
+
+        monkeypatch.setenv("CODEVIRA_IDE", "from_env")
+        assert origin.current_origin()["ide"] == "from_env"  # stdio unchanged
+        seen: list[str] = []
+        with paths_mod.bound_ide("cursor"):
+            assert origin.current_origin()["ide"] == "cursor"
+            fn = paths_mod.with_current_project(
+                lambda: seen.append(origin.current_origin()["ide"])
+            )
+        t = threading.Thread(target=fn)
+        t.start()
+        t.join()
+        assert seen == ["cursor"]
+        assert paths_mod.current_request_ide() is None  # binding is restored
+
+    def test_clean_ide_rules(self):
+        assert paths_mod.clean_ide("claude_code") == "claude_code"
+        assert paths_mod.clean_ide("  Cursor ") == "cursor"
+        assert paths_mod.clean_ide("") is None
+        assert paths_mod.clean_ide(None) is None
+        assert paths_mod.clean_ide("a b") is None
+        assert paths_mod.clean_ide("x" * 33) is None
+
+    def test_desktop_connect_bridge_forwards_its_ide(self, monkeypatch):
+        import contextlib
+        import io
+
+        from mcp_server import cli_connect, egress
+
+        sent: list[dict] = []
+
+        class _Resp:
+            headers = {"Content-Type": "application/json"}
+
+            def read(self):
+                return b""
+
+        @contextlib.contextmanager
+        def fake_open(url, *, data, headers, timeout):
+            sent.append(dict(headers))
+            yield _Resp()
+
+        monkeypatch.setattr(egress, "open_loopback", fake_open)
+        monkeypatch.setenv("CODEVIRA_IDE", "claude_desktop")
+        fwd = cli_connect.Forwarder(
+            "http://127.0.0.1:1/mcp", "tok", "/p", io.StringIO()
+        )
+        fwd.forward('{"jsonrpc":"2.0","method":"notifications/initialized"}', {})
+        assert sent and sent[0].get("X-Codevira-IDE") == "claude_desktop"

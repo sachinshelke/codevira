@@ -12,13 +12,15 @@ Generation rules:
    ``<!-- codevira:begin -->`` and ``<!-- codevira:end -->``. Anything
    outside those markers is preserved byte-for-byte across runs.
 
-2. **5 KB cap.** If the rendered block would exceed the cap, oldest
-   non-do_not_revert decisions are dropped. ``do_not_revert=True``
-   decisions are ALWAYS rendered (sorted oldest first within that
-   tier). A footer note tells the agent how many were dropped.
+2. **5 KB cap.** ``do_not_revert=True`` decisions are ALWAYS rendered
+   (sorted by id). Other decisions fill the remaining budget in id order,
+   so the NEWEST ones are the ones left out once the cap is reached. That
+   is what keeps the file stable: recording another ordinary decision
+   does not change the bytes. A fixed note (no count) says more exist.
 
-3. **Deterministic.** Same decisions in → same bytes out. Sorted by
-   id within tier; no timestamps in output.
+3. **Deterministic and stable.** Same decisions in → same bytes out. No
+   timestamps and no counts in output, so a committed AGENTS.md is not
+   dirtied by every ``record_decision`` (4.3.1).
 
 4. **No third-party prefix.** AGENTS.md isn't codevira-specific —
    other tools also read it. We only own the marked block; everything
@@ -60,6 +62,13 @@ _SUMMARY_LINE_CAP = 120
 # Reserve for inter-subset join separators so the 5 KB cap is truly hard
 # (see _render_block for why base_bytes alone under-counts).
 _JOIN_MARGIN = 128
+
+# Shown when some active decisions do not fit the cap. Deliberately carries
+# no count and no timestamp: anything that changes per record would rewrite
+# a tracked AGENTS.md on every tool call (see _render_block).
+_OVERFLOW_NOTE = (
+    "_More decisions are not shown here — use `search_decisions` / `list_decisions`._"
+)
 
 # E4 (Phase 22): managed memory files beyond AGENTS.md. The marker-block
 # writer is already file-generic; this registry says WHICH files to maintain
@@ -177,10 +186,11 @@ def _render_block(decisions: list[dict[str, Any]], project_name: str | None) -> 
         unlocked_section.append("")
 
     if len(fitted) < len(unlocked):
-        dropped = len(unlocked) - len(fitted)
-        unlocked_section.append(
-            f"_+{dropped} more decision(s) — full log in `.codevira/decisions.jsonl`._"
-        )
+        # No count here, on purpose (4.3.1). A "+N more" line changed on every
+        # record_decision / write_session_log, so a committed AGENTS.md went
+        # dirty after every tool call and the release gate refused. The note
+        # must stay byte-identical while the shown decisions do.
+        unlocked_section.append(_OVERFLOW_NOTE)
         unlocked_section.append("")
 
     return "\n".join(header_lines + locked_section + unlocked_section + footer_lines)

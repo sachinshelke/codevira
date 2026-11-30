@@ -136,7 +136,7 @@ class TestSizeCap:
             f"100 decisions should overflow 5 KB cap; summary={summary}"
         )
         content = (isolated_project / "AGENTS.md").read_text()
-        assert "more decision(s)" in content
+        assert agents_md_generator._OVERFLOW_NOTE in content
 
     def test_locked_decisions_always_rendered(self, isolated_project: Path):
         """do_not_revert decisions take precedence over unlocked when budget tight."""
@@ -354,3 +354,81 @@ class TestRegenerateIdempotent:
         agents_md_generator.regenerate()
         mtime2 = target.stat().st_mtime
         assert mtime2 > mtime1
+
+
+class TestNoChurnOnRecord:
+    """4.3.1 item 1: recording a decision must not dirty a committed AGENTS.md
+    when the decision would not be shown anyway.
+
+    The block used to end with ``_+N more decision(s)…_``. N changed on every
+    ``record_decision`` / ``write_session_log``, so a tracked AGENTS.md was
+    modified by every tool call and the release gate (``check_ci_green.sh``)
+    refused on a dirty tree. Twice during the 4.3.0 release.
+    """
+
+    @staticmethod
+    def _fill_past_cap(n: int = 100) -> None:
+        for i in range(n):
+            decisions_store.record(
+                decision=f"Long decision text number {i} that takes a few words to write",
+                file_path=f"file_{i}.py",
+                tags=[f"category_{i % 3}"],
+            )
+
+    def test_overflow_note_has_no_volatile_count(self, isolated_project: Path):
+        self._fill_past_cap()
+        content = (isolated_project / "AGENTS.md").read_text()
+        import re
+
+        assert not re.search(r"\+\d+ more decision", content), (
+            "the overflow note must not carry a count that changes per record"
+        )
+
+    def test_five_more_decisions_leave_agents_md_byte_identical(
+        self, isolated_project: Path
+    ):
+        self._fill_past_cap()
+        target = isolated_project / "AGENTS.md"
+        before = target.read_bytes()
+        for i in range(5):
+            decisions_store.record(
+                decision=f"Later decision {i} recorded mid-release",
+                file_path=f"later_{i}.py",
+            )
+        assert target.read_bytes() == before
+
+    def test_five_more_decisions_leave_git_status_clean(self, isolated_project: Path):
+        import shutil
+        import subprocess
+
+        if shutil.which("git") is None:
+            pytest.skip("git not installed")
+        self._fill_past_cap()
+
+        def git(*args: str) -> str:
+            return subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "user.email=t@example.invalid",
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "commit.gpgsign=false",
+                    *args,
+                ],
+                cwd=isolated_project,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+
+        git("init", "-q")
+        git("add", "AGENTS.md", "pyproject.toml")
+        git("commit", "-q", "-m", "baseline")
+        for i in range(5):
+            decisions_store.record(
+                decision=f"Later decision {i} recorded mid-release",
+                file_path=f"later_{i}.py",
+            )
+        assert git("status", "--porcelain", "--untracked-files=no") == ""

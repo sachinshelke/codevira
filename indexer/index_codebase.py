@@ -967,7 +967,11 @@ def start_background_watcher(quiet: bool = True):
     from watchdog.events import FileSystemEventHandler
     from mcp_server.paths import is_invalid_project_root
 
-    rejection = is_invalid_project_root(_project_root())
+    # Resolve once, here, where the project is bound. Watchdog delivers events
+    # on its own threads, which in the shared daemon carry no request context,
+    # so resolving inside the handler raised ProjectNotBoundError on every save.
+    root = _project_root()
+    rejection = is_invalid_project_root(root)
     if rejection:
         _watcher_logger.warning(
             "Background watcher refusing to start: %s",
@@ -993,7 +997,7 @@ def start_background_watcher(quiet: bool = True):
                 return
             # A save inside a worktree or nested checkout is not this
             # project's change.
-            if is_excluded_path(_project_root(), abs_path, skip_dirs):
+            if is_excluded_path(root, abs_path, skip_dirs):
                 return
             coalescer.request()
 
@@ -1017,7 +1021,7 @@ def start_background_watcher(quiet: bool = True):
 
     scheduled = 0
     for wd in watched_dirs:
-        path = _project_root() / wd
+        path = root / wd
         if path.exists():
             observer.schedule(handler, str(path), recursive=True)
             scheduled += 1

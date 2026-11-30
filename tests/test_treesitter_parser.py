@@ -290,3 +290,106 @@ class TestAliasImportEdgeEndToEnd:
             f"aliased imports produced {incoming}/3 edges — before the D000124 "
             f"fix this was 0, giving blast_radius:0 for a heavily-imported file"
         )
+
+
+class TestArrowFunctionSymbols:
+    """4.3.1 item 3: ``export const x = () => …`` was invisible to the code map.
+
+    An ``arrow_function`` has no ``name`` field (the name is on the enclosing
+    ``variable_declarator``), so such files reported ``key_functions_count: 0``
+    and ``query_graph(symbols)`` returned ``[]`` (LH-UX ``run-id.ts``)."""
+
+    SRC = (
+        "// header comment\n"
+        "export type Brief = { purpose: string };\n"
+        "const LIMIT = 1_000;\n"
+        "/** Doc for tagOf. */\n"
+        "export const tagOf = (root: string): { root: string } => ({ root });\n"
+        "export const rootOf = (run: string, tag: unknown): string => {\n"
+        "  const inner = () => 1;\n"
+        "  return run;\n"
+        "};\n"
+        "export const viaExpr = function (a: number) { return a; };\n"
+        "const _hidden = () => 0;\n"
+        "const local = async (x: number) => x;\n"
+        "export const { a, b } = { a: 1, b: 2 };\n"
+        "export function classic(): void {}\n"
+    )
+
+    def _parse(self, tmp_path, name="m.ts", src=None, lang=None):
+        f = tmp_path / name
+        f.write_text(src or self.SRC)
+        return parse_file(str(f), lang)
+
+    def test_const_arrow_and_function_expressions_are_functions(self, tmp_path):
+        syms = {s.name: s for s in self._parse(tmp_path).symbols}
+        for name in ("tagOf", "rootOf", "viaExpr", "local", "_hidden", "classic"):
+            assert name in syms, f"{name} missing: {sorted(syms)}"
+            assert syms[name].kind == "function"
+        assert "LIMIT" not in syms  # a constant is not a function
+        assert "inner" not in syms  # nested helpers stay out, like nested defs
+
+    def test_visibility_follows_export(self, tmp_path):
+        syms = {s.name: s for s in self._parse(tmp_path).symbols}
+        assert syms["tagOf"].is_public and syms["viaExpr"].is_public
+        assert not syms["local"].is_public
+        assert not syms["_hidden"].is_public
+
+    def test_lines_signature_and_doc(self, tmp_path):
+        syms = {s.name: s for s in self._parse(tmp_path).symbols}
+        t = syms["tagOf"]
+        assert t.start_line == 5
+        assert t.signature_line.startswith("export const tagOf")
+        assert t.docstring and "Doc for tagOf" in t.docstring
+        r = syms["rootOf"]
+        assert (r.start_line, r.end_line) == (6, 9)
+
+    def test_tsx_and_javascript(self, tmp_path):
+        tsx = self._parse(
+            tmp_path, "c.tsx", "export const Button = () => <div />;\n", "tsx"
+        )
+        assert [s.name for s in tsx.symbols] == ["Button"]
+        js = self._parse(
+            tmp_path, "c.js", "export const go = (x) => x;\nconst y = 2;\n"
+        )
+        assert [(s.name, s.is_public) for s in js.symbols] == [("go", True)]
+
+
+class TestExtensionfulTsImportsEndToEnd:
+    """4.3.1 item 3: imports written with an extension (``'./x.ts'``, Node's
+    type-stripping style, or NodeNext's ``'./x.js'`` for a ``.ts`` file)
+    resolved to nothing, so get_impact listed no importers."""
+
+    def _project(self, tmp_path):
+        shared = tmp_path / "apps" / "server" / "src" / "shared"
+        shared.mkdir(parents=True)
+        (shared / "run-id.ts").write_text(
+            "export const tagOf = (r: string) => ({ r });\n"
+            "export const placeOf = (a: string) => a;\n"
+        )
+        mods = tmp_path / "apps" / "server" / "src" / "modules"
+        mods.mkdir()
+        (mods / "a.ts").write_text(
+            "import { tagOf } from '../shared/run-id.ts';\nexport const a = tagOf;\n"
+        )
+        (mods / "b.ts").write_text(
+            "import { placeOf } from '../shared/run-id.js';\nexport const b = placeOf;\n"
+        )
+        test = tmp_path / "apps" / "server" / "test"
+        test.mkdir()
+        (test / "c.test.ts").write_text(
+            "import { tagOf } from '../src/shared/run-id.ts';\ntagOf('x');\n"
+        )
+        return tmp_path
+
+    def test_extract_imports_resolves_ts_and_js_specifiers(self, tmp_path):
+        from indexer.imports import extract_imports
+
+        root = self._project(tmp_path)
+        target = "apps/server/src/shared/run-id.ts"
+        for rel in (
+            "apps/server/src/modules/a.ts",
+            "apps/server/src/modules/b.ts",
+            "apps/server/test/c.test.ts",
+        ):
+            assert extract_imports(str(root / rel), str(root)) == [target], rel

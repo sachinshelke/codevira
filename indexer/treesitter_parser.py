@@ -163,6 +163,36 @@ _FUNCTION_TYPES = {
     "solidity": ["function_definition", "constructor_definition"],
 }
 
+#: JS-family languages where a function is often a named constant:
+#: ``export const x = () => …`` / ``const y = function () {…}``.
+_JS_FAMILY = frozenset({"javascript", "typescript", "tsx", "jsx"})
+
+#: Value node types that make a ``variable_declarator`` a function. The name
+#: lives on the declarator, not on the function node, so the generic
+#: function branch (which reads the node's own ``name`` field) never saw them.
+_FUNCTION_VALUE_TYPES = frozenset(
+    {
+        "arrow_function",
+        "function_expression",
+        "function",  # older tree-sitter-javascript name for function_expression
+        "generator_function",
+    }
+)
+
+
+def _named_function_declarator(node: Node) -> Node | None:
+    """The identifier naming ``node`` when it is ``name = <function>``, else None.
+
+    Only a plain identifier counts: a destructuring pattern
+    (``const { a, b } = …``) binds values, not a function.
+    """
+    name = node.child_by_field_name("name")
+    value = node.child_by_field_name("value")
+    if name is None or value is None or name.type != "identifier":
+        return None
+    return name if value.type in _FUNCTION_VALUE_TYPES else None
+
+
 _IMPORT_TYPES = {
     "javascript": ["import_statement"],
     "typescript": ["import_statement"],
@@ -375,6 +405,30 @@ def parse_file(file_path: str, language: str | None = None) -> ParsedFile:
                             is_public=public,
                         )
                     )
+            return
+
+        # 3b. JS/TS functions bound to a name: ``const x = () => …`` (4.3.1).
+        # Same rules as a declared function: a symbol of its own, nested
+        # helpers inside it are not walked, export makes it public.
+        elif (
+            node_type == "variable_declarator"
+            and language in _JS_FAMILY
+            and (fn_name := _named_function_declarator(node)) is not None
+        ):
+            name = _node_text(fn_name, source_bytes)
+            if name and name not in seen:
+                seen.add(name)
+                symbols.append(
+                    ParsedSymbol(
+                        name=name,
+                        kind="method" if parent_kind == "class" else "function",
+                        signature_line=_first_line_text(node, source_lines),
+                        start_line=node.start_point[0] + 1,
+                        end_line=node.end_point[0] + 1,
+                        docstring=_get_preceding_comment(node, source_lines),
+                        is_public=current_exported or _is_public(name, node, language),
+                    )
+                )
             return
 
         else:

@@ -260,13 +260,36 @@ def _resolved_root(project_root_str: str) -> Path:
     return Path(project_root_str).resolve()
 
 
+#: A specifier that already names a module file. TypeScript resolves a JS
+#: extension to its TS source first (``./x.js`` -> ``x.ts``), which is how
+#: NodeNext projects write imports; Node's type stripping writes ``./x.ts``.
+_TS_FOR_JS_EXT: dict[str, tuple[str, ...]] = {
+    ".js": (".ts", ".tsx"),
+    ".jsx": (".tsx",),
+    ".mjs": (".mts",),
+    ".cjs": (".cts",),
+}
+_EXPLICIT_MODULE_EXTS = frozenset({".ts", ".tsx", ".mts", ".cts", *_TS_FOR_JS_EXT})
+
+
 def _probe_ts_file(base_no_ext: Path, project_root: Path) -> str | None:
     """Probe TS/JS extension + index-file candidates for a base path and return
     the first existing one, project-root-relative. project_root is resolved so
     relative_to() matches even when it points through a symlink (e.g. macOS
-    /var -> /private/var)."""
+    /var -> /private/var).
+
+    A base that already ends in a module extension (``./x.ts``, ``./x.js``)
+    is tried as written, after its TS source for a JS extension (4.3.1: these
+    used to be probed as ``x.ts.ts`` and never matched, so a project whose
+    imports all carry extensions had no import edges at all)."""
     root = _resolved_root(str(project_root))
+    explicit: list[Path] = []
+    ext = base_no_ext.suffix.lower()
+    if ext in _EXPLICIT_MODULE_EXTS:
+        explicit = [base_no_ext.with_suffix(t) for t in _TS_FOR_JS_EXT.get(ext, ())]
+        explicit.append(base_no_ext)
     candidates = [
+        *explicit,
         base_no_ext.with_name(base_no_ext.name + ".ts"),
         base_no_ext.with_name(base_no_ext.name + ".tsx"),
         base_no_ext.with_name(base_no_ext.name + ".js"),
@@ -276,9 +299,10 @@ def _probe_ts_file(base_no_ext: Path, project_root: Path) -> str | None:
         base_no_ext / "index.js",
     ]
     for c in candidates:
-        # exists() first: a miss is the common case and costs one stat,
-        # where resolve() walks every component of the path.
-        if not c.exists():
+        # is_file() first: a miss is the common case and costs one stat,
+        # where resolve() walks every component of the path. is_file, not
+        # exists: a folder named like a module (``pkg.ts/``) is not one.
+        if not c.is_file():
             continue
         resolved = c.resolve()
         try:

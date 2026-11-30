@@ -22,6 +22,8 @@ import types
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 # ---------------------------------------------------------------------------
 # Install a fake treesitter_parser module before importing indexer.imports.
@@ -562,3 +564,71 @@ class TestProjectPackagesFromDisk:
             (d / "shim.py").write_text("x = 1\n")
         pkgs = _project_packages(tmp_path)
         assert not ({"node_modules", ".venv", "build", "__pycache__"} & set(pkgs))
+
+
+class TestExplicitExtensionTsImports:
+    """4.3.1 item 3: a specifier that already carries an extension was probed
+    as ``x.ts.ts`` / ``x.ts.tsx`` / … and never matched."""
+
+    def _src(self, tmp_path):
+        src = tmp_path / "src"
+        src.mkdir()
+        return src
+
+    def test_explicit_ts_extension(self, tmp_path):
+        from indexer.imports import _resolve_ts_import
+
+        src = self._src(tmp_path)
+        (src / "util.ts").write_text("export const x = 1;")
+        assert _resolve_ts_import("./util.ts", src, tmp_path) == "src/util.ts"
+
+    @pytest.mark.parametrize(
+        "spec, real",
+        [
+            ("./util.js", "util.ts"),
+            ("./view.jsx", "view.tsx"),
+            ("./esm.mjs", "esm.mts"),
+            ("./cjs.cjs", "cjs.cts"),
+            ("./comp.js", "comp.tsx"),
+        ],
+    )
+    def test_nodenext_js_specifier_maps_to_ts_source(self, tmp_path, spec, real):
+        from indexer.imports import _resolve_ts_import
+
+        src = self._src(tmp_path)
+        (src / real).write_text("export const x = 1;")
+        assert _resolve_ts_import(spec, src, tmp_path) == f"src/{real}"
+
+    def test_ts_source_wins_like_typescript_then_plain_js(self, tmp_path):
+        # TypeScript resolves './x.js' to x.ts before x.js (the .ts is the
+        # source; a .js beside it is usually build output). A plain JS module
+        # with no TS twin still resolves to itself.
+        from indexer.imports import _resolve_ts_import
+
+        src = self._src(tmp_path)
+        (src / "both.js").write_text("module.exports = 1;")
+        (src / "both.ts").write_text("export const x = 1;")
+        (src / "plain.js").write_text("module.exports = 1;")
+        assert _resolve_ts_import("./both.js", src, tmp_path) == "src/both.ts"
+        assert _resolve_ts_import("./plain.js", src, tmp_path) == "src/plain.js"
+
+    def test_alias_with_extension(self, tmp_path):
+        from indexer.imports import _load_tsconfig, _resolve_ts_import
+
+        src = self._src(tmp_path)
+        (src / "spec.ts").write_text("export type S = 1;")
+        (tmp_path / "tsconfig.json").write_text(
+            '{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["src/*"]}}}'
+        )
+        _load_tsconfig.cache_clear()
+        try:
+            assert _resolve_ts_import("@/spec.ts", src, tmp_path) == "src/spec.ts"
+        finally:
+            _load_tsconfig.cache_clear()
+
+    def test_directory_named_like_a_file_is_not_a_hit(self, tmp_path):
+        from indexer.imports import _resolve_ts_import
+
+        src = self._src(tmp_path)
+        (src / "pkg.ts").mkdir()  # a folder, not a module
+        assert _resolve_ts_import("./pkg.ts", src, tmp_path) is None

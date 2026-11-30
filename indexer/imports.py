@@ -88,23 +88,48 @@ def extract_imports(file_path: str, project_root: str) -> list[str]:
     return _extract_imports_python(file_path, project_root)
 
 
+# abs path -> (sha256, raw import specifiers). Adding or deleting one file
+# re-derives import edges for the whole project, because the new file may be
+# what others import. Re-parsing every file for that cost ~10 s on a
+# 2.6k-file TypeScript repo; the specifiers only change when the file does.
+_RAW_IMPORTS: dict[str, tuple[str, tuple[str, ...]]] = {}
+_RAW_IMPORTS_MAX = 200_000
+
+
+def _raw_ts_imports(file_path: str) -> tuple[str, ...] | None:
+    from indexer.graph_generator import _file_sha256
+
+    digest = _file_sha256(file_path)
+    hit = _RAW_IMPORTS.get(file_path)
+    if digest is not None and hit is not None and hit[0] == digest:
+        return hit[1]
+    try:
+        parsed = ts_parse_file(file_path)
+    except (FileNotFoundError, ValueError):
+        return None
+    raw = tuple(imp.module for imp in parsed.imports)
+    if digest is not None:
+        if len(_RAW_IMPORTS) >= _RAW_IMPORTS_MAX:
+            _RAW_IMPORTS.clear()
+        _RAW_IMPORTS[file_path] = (digest, raw)
+    return raw
+
+
 def _extract_imports_treesitter(file_path: str, project_root: str) -> list[str]:
     """
     Extract import paths from a non-Python file using tree-sitter.
     Resolves relative/local imports to actual project file paths where possible.
     Falls back to raw module strings for unresolvable imports.
     """
-    try:
-        parsed = ts_parse_file(file_path)
-    except (FileNotFoundError, ValueError):
+    specifiers = _raw_ts_imports(file_path)
+    if specifiers is None:
         return []
 
     project_root_path = Path(project_root)
     file_dir = Path(file_path).parent
     results: list[str] = []
 
-    for imp in parsed.imports:
-        raw = imp.module
+    for raw in specifiers:
         resolved = _resolve_ts_import(raw, file_dir, project_root_path)
         if resolved and resolved not in results:
             results.append(resolved)

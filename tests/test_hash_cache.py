@@ -61,3 +61,18 @@ def test_missing_file(tmp_path):
         pass
     else:  # pragma: no cover
         raise AssertionError("expected FileNotFoundError")
+
+
+def test_ts_import_specifiers_follow_file_content(tmp_path):
+    """The specifier cache is keyed by content: an edited import is re-read."""
+    from indexer import imports
+
+    (tmp_path / "a.ts").write_text("export const a = 1;\n")
+    (tmp_path / "b.ts").write_text("export const b = 1;\n")
+    f = tmp_path / "main.ts"
+    f.write_text("import { a } from './a';\n")
+    _old(f, 100)
+    assert imports.extract_imports(str(f), str(tmp_path)) == ["a.ts"]
+    f.write_text("import { b } from './b';\n")
+    _old(f, 50)
+    assert imports.extract_imports(str(f), str(tmp_path)) == ["b.ts"]

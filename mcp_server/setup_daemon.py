@@ -452,7 +452,22 @@ def _desktop_surfaces(root: str, ctx: Ctx) -> list[Surface]:
     name = _pinned_key(_peek(path).get("mcpServers") or {}, root, slug(root))
 
     def apply(d: dict) -> list[dict]:
-        return _put(d, None, name, ctx.desktop(root), root)
+        # A legacy project-less stdio entry (the bare `codevira` key older
+        # setups wrote, D00012C) would keep Claude Desktop spawning its own
+        # process beside the daemon and exposing a duplicate, unpinned tool
+        # set. Drop it; revert writes pinned per-project stdio entries back.
+        ch: list[dict] = []
+        m = _servers(d, None, create=False) or {}
+        for k in [
+            k
+            for k, v in m.items()
+            if k != name
+            and _ours(k)
+            and not _is_daemon_form(v)
+            and _entry_project(v) is None
+        ]:
+            ch += _put(d, None, k, None, root)
+        return ch + _put(d, None, name, ctx.desktop(root), root)
 
     def revert(d: dict) -> list[dict]:
         m = _servers(d, None, create=False) or {}

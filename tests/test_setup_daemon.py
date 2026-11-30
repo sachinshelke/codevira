@@ -685,6 +685,30 @@ def test_revert_without_a_manifest_rewrites_stdio_entries(env, monkeypatch):
     assert a["args"] == ["--project-dir", root]
 
 
+def test_daemon_switch_drops_bare_desktop_entry(env, monkeypatch):
+    """A legacy project-less `codevira` entry in Claude Desktop would keep a
+    stdio process running beside the daemon; the switch removes it and
+    leaves other servers alone."""
+    _detect(monkeypatch, "claude_desktop")
+    p = _fixtures(env)
+    d = _load(p["desktop"])
+    d["mcpServers"]["codevira"] = {
+        "command": CMD,
+        "args": [],
+        "env": {"CODEVIRA_IDE": "claude_desktop"},
+    }
+    _w(p["desktop"], d)
+    original = p["desktop"].read_bytes()
+    _run(True, [env.proj])
+    m = _load(p["desktop"])["mcpServers"]
+    assert "codevira" not in m
+    assert m["codevira-proj"]["args"][:1] == ["connect"]
+    assert m["fs"] == {"command": "npx", "args": ["fs"]}
+    # --no-daemon puts the file back exactly as it was (documented contract).
+    _run(False, [env.proj])
+    assert p["desktop"].read_bytes() == original
+
+
 def test_shared_cursor_entry_outlives_one_projects_revert(env, monkeypatch):
     _detect(monkeypatch, "cursor")
     p = _fixtures(env)

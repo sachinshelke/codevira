@@ -169,7 +169,7 @@ returns its full reasoning. A decision recorded in one tool is visible to every 
 | **Frugal by design** | Tools return summaries by default; `get_session_context()` is one call that targets ~500 tokens; the server starts in under a second with no ML model to load. |
 | **Concurrent-safe** | Every write is a crash-safe atomic write behind a Posix `fcntl.flock`, so two IDEs on one project don't race. [Details](#concurrency--safety) (expand) |
 
-<sub><strong>Latest: 4.3.0.</strong> Upgrade: codevira had been quietly losing memory. <code>write_session_log</code> threw away the decisions and next steps it was given, and renaming a project folder could split its memory or replace its roadmap. 4.3.0 fixes both and the file watcher that kept the CPU busy. Restart your IDE after upgrading. <a href="https://github.com/sachinshelke/codevira/blob/main/CHANGELOG.md">Full release notes &rarr;</a></sub>
+<sub><strong>Latest: 4.3.0.</strong> Upgrade: codevira had been quietly losing memory. <code>write_session_log</code> threw away the decisions and next steps it was given, and renaming a project folder could split its memory or replace its roadmap. 4.3.0 fixes both, makes saving a file cost about 1 s of CPU instead of several, and adds an opt-in shared daemon: one process for every agent and project. Restart your IDE after upgrading. <a href="https://github.com/sachinshelke/codevira/blob/main/CHANGELOG.md">Full release notes &rarr;</a></sub>
 
 ---
 

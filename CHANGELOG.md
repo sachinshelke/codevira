@@ -180,6 +180,10 @@ reloads: a 4.2.0 server still running keeps the old behaviour.
   no writer replaces or removes a daemon entry unless asked. A worktree uses its
   main project's entry. `setup --daemon --all-projects` ends with
   "N projects now use the shared daemon, M unchanged".
+- `setup --daemon` also removes the project-less `codevira` entry older setups
+  wrote for Claude Desktop. It ran in limited mode (no project), and left in
+  place it kept Claude Desktop starting a process of its own beside the daemon.
+  `--no-daemon` still restores the file byte for byte.
 - **`codevira connect --project <path>`**: a small stdio bridge to the shared
   daemon for clients that can only launch a command (Claude Desktop). It starts
   the daemon if needed and reports a daemon that is down as an error instead of
@@ -197,6 +201,21 @@ reloads: a 4.2.0 server still running keeps the old behaviour.
   resolve against which files exist), all in ONE transaction. File hashes are
   still stored only after that transaction commits. The result is identical to
   a full rebuild; a randomized oracle test checks that after every pass.
+- **A rescan no longer re-reads files that did not change.** Each pass used to
+  read and hash every source file, look the project root up once per file and
+  query each stored hash separately: 3.45 s of CPU on a 6,000-file project
+  when nothing had changed. Hashes are now reused while a file's size,
+  modification time and inode are unchanged (a file modified within 2 s of
+  being hashed is always read again, as git does), the root is resolved once
+  and stored hashes are read in one query: 0.33 s.
+- **Adding or deleting a file no longer re-parses every file.** That change
+  re-derives import edges project-wide, which re-parsed all 2,600 TypeScript
+  files of a large project (about 11 s of CPU). Each file's import list is now
+  kept by content hash, so only the resolution is redone: about 1.5 s.
+- The shared daemon runs at macOS background priority on purpose, so indexing
+  uses the efficiency cores and never slows your editor. Activity Monitor
+  therefore shows a higher CPU percentage for the same work than a normal
+  process would.
 - `index --full` now stores file hashes too, so the first incremental pass
   after it no longer re-parses everything.
 - Call edges now resolve a name to the lowest-id symbol of that name, so the

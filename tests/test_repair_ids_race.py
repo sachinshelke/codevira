@@ -21,8 +21,11 @@ discipline ``jsonl_store.compact`` already used.
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
+
+from mcp_server.storage import oslock
 
 from mcp_server.storage import decisions_store, jsonl_store, paths
 
@@ -62,14 +65,13 @@ def _exclusive_lock_is_free(path) -> bool:
     this lock — so "is the lock free?" is exactly "could an appender slip into
     this window?". Non-blocking so the test can never hang.
     """
-    import fcntl
-
-    with open(path, "a", encoding="utf-8") as fh:
-        try:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+    # The same file ``atomic.file_lock`` locks: the data file on POSIX, a
+    # separate lock file on Windows.
+    locked = oslock.lock_path_for(path) if sys.platform == "win32" else path
+    with open(locked, "a", encoding="utf-8") as fh:
+        if not oslock.try_lock(fh.fileno()):
             return False  # someone holds it — an appender would block
-        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        oslock.unlock(fh.fileno())
         return True
 
 

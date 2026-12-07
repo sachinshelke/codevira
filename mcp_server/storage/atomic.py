@@ -69,6 +69,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from mcp_server.paths import mkdir_in_project
+from mcp_server.storage import oslock
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +140,7 @@ def atomic_write_bytes(
                 # os.replace below is still atomic; we just lose the
                 # "data hit the disk before the rename" guarantee.
                 pass
-        os.replace(tmp_path, path)
+        replace_with_retry(tmp_path, path)
         tmp_path = None  # ownership transferred — finally block skips cleanup
         if mode is not None:
             try:
@@ -157,6 +158,38 @@ def atomic_write_bytes(
             except OSError:
                 pass
     return len(content)
+
+
+def replace_with_retry(
+    src: str | Path, dst: str | Path, *, timeout: float = 3.0
+) -> None:
+    """``os.replace`` that waits out Windows sharing violations.
+
+    Windows refuses to replace a file another program has open (an editor,
+    antivirus, a sync client such as OneDrive). Those handles are usually
+    brief, so retry for ``timeout`` seconds, then raise with the file named.
+    ``dst`` is never touched unless the replace succeeds. POSIX allows the
+    replace, so a ``PermissionError`` there is real and raised at once.
+    """
+    deadline = time.monotonic() + timeout
+    delay = 0.01
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:
+            if sys.platform != "win32":
+                raise
+            if time.monotonic() >= deadline:
+                raise PermissionError(
+                    exc.errno,
+                    f"Could not save {dst}: another program kept it open for "
+                    f"{timeout:g}s (or it is read-only). The file is unchanged. "
+                    "Close it there and try again",
+                    str(dst),
+                ) from exc
+            time.sleep(delay)
+            delay = min(delay * 2, 0.2)
 
 
 # =====================================================================
@@ -183,12 +216,41 @@ def _process_lock_for(path: Path) -> threading.Lock:
         return lock
 
 
+def _wait_for_lock(fd: int, lock_file: Path, *, exclusive: bool) -> bool:
+    """Block until the Windows lock is ours, as ``flock`` blocks on POSIX.
+
+    False only when the filesystem cannot lock at all (some network shares);
+    the in-process lock still serializes writers there.
+    """
+    started = time.monotonic()
+    delay = 0.005
+    warned = False
+    while True:
+        try:
+            if oslock.try_lock(fd, exclusive=exclusive):
+                return True
+        except OSError as exc:
+            logger.warning(
+                "atomic.file_lock: locking %s failed (%s); "
+                "proceeding without OS-level lock",
+                lock_file,
+                exc,
+            )
+            return False
+        if not warned and time.monotonic() - started > 5:
+            warned = True
+            logger.warning("atomic.file_lock: still waiting for %s", lock_file)
+        time.sleep(delay)
+        delay = min(delay * 2, 0.05)
+
+
 @contextlib.contextmanager
 def file_lock(path: Path, *, exclusive: bool = True) -> Iterator[None]:
     """Acquire an OS-level advisory lock on ``path``.
 
-    POSIX: ``fcntl.flock`` (LOCK_EX or LOCK_SH).
-    Windows: sentinel ``.lock`` file with 5-second retry.
+    POSIX: ``fcntl.flock`` (LOCK_EX or LOCK_SH) on ``path`` itself.
+    Windows: ``LockFileEx`` on a separate lock file, so ``path`` is never
+    held open and can be atomically replaced inside the lock.
 
     The path is touched if it doesn't exist (the lock needs something
     to anchor to). Acquires the per-process in-memory lock first so
@@ -212,33 +274,20 @@ def file_lock(path: Path, *, exclusive: bool = True) -> Iterator[None]:
     proc_lock.acquire()
     fd: int | None = None
     try:
-        fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o644)
         if sys.platform == "win32":
-            # Windows fallback: sentinel file with retry loop.
-            sentinel = path.with_suffix(path.suffix + ".lock")
-            acquired = False
-            for _ in range(50):  # ~5s total
-                try:
-                    sfd = os.open(str(sentinel), os.O_CREAT | os.O_EXCL | os.O_RDWR)
-                    os.close(sfd)
-                    acquired = True
-                    break
-                except FileExistsError:
-                    time.sleep(0.1)
-            if not acquired:
-                logger.warning(
-                    "atomic.file_lock: could not acquire windows sentinel "
-                    "on %s after 5s; proceeding without lock (writers may race)",
-                    sentinel,
-                )
+            lock_file = oslock.lock_path_for(path)
+            mkdir_in_project(lock_file.parent)
+            fd = os.open(str(lock_file), os.O_RDWR | os.O_CREAT, 0o644)
+            held = _wait_for_lock(fd, lock_file, exclusive=exclusive)
             try:
                 yield
             finally:
-                if acquired:
-                    with contextlib.suppress(FileNotFoundError):
-                        os.unlink(str(sentinel))
+                if held:
+                    oslock.unlock(fd)
         else:
             import fcntl
+
+            fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o644)
 
             mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
             try:

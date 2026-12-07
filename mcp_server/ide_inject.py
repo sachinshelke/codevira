@@ -25,6 +25,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from mcp_server.storage.atomic import replace_with_retry
+
 logger = logging.getLogger(__name__)
 
 
@@ -417,7 +419,7 @@ def _write_json_safe(path: Path, data: dict) -> None:
             f.write(payload)
             f.flush()
             os.fsync(f.fileno())  # force kernel pages to disk before rename
-        tmp.replace(path)  # atomic on POSIX
+        replace_with_retry(tmp, path)  # atomic; waits out Windows handles
         # Verify-after-write: re-read and assert. If something else clobbered
         # the file between our rename and now, this catches it.
         try:

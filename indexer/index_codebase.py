@@ -13,13 +13,9 @@ from pathlib import Path
 
 from mcp_server import _code_identity
 from mcp_server.paths import cache_dir_for_data_dir, get_data_dir, get_project_root
+from mcp_server.storage import oslock
 from indexer.exclusions import is_excluded_path, walk_project
 from indexer.sqlite_graph import SQLiteGraph
-
-try:
-    import fcntl
-except ImportError:  # Windows
-    fcntl = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -486,7 +482,7 @@ def index_write_guard(timeout: float | None = None) -> Iterator[bool]:
     its holder dies.
 
     Degrades to the in-process lock alone where file locking is unavailable
-    (Windows, some network filesystems, an unwritable or unresolvable data
+    (some network filesystems, an unwritable or unresolvable data
     dir): the reindex itself reports those, and SQLite still arbitrates.
 
     Args:
@@ -510,8 +506,6 @@ def index_write_guard(timeout: float | None = None) -> Iterator[bool]:
 
 def _open_index_lock() -> int | None:
     """Open this project's index lock file, or None if it can't be locked."""
-    if fcntl is None:
-        return None
     try:
         path = _cache_dir() / "graph" / "index.lock"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -526,15 +520,14 @@ def _take_index_lock(fd: int, timeout: float | None) -> bool:
     deadline = None if timeout is None else time.monotonic() + timeout
     while True:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return True
-        except BlockingIOError:
-            if deadline is not None and time.monotonic() >= deadline:
-                return False
-            time.sleep(_INDEX_LOCK_POLL_SECONDS)
+            if oslock.try_lock(fd):
+                return True
         except OSError as exc:  # this filesystem can't lock
             _watcher_logger.debug("index lock unsupported: %s", exc)
             return True
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
+        time.sleep(_INDEX_LOCK_POLL_SECONDS)
 
 
 def _locked_incremental(

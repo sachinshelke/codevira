@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
+import sys
 from pathlib import Path
 
 import pytest
@@ -149,32 +150,19 @@ class TestFileLock:
         with atomic.file_lock(target):
             pass  # second acquire OK
 
-    def test_windows_sentinel_path_runs(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
+    @pytest.mark.skipif(
+        sys.platform != "win32", reason="the separate lock file is Windows-only"
+    )
+    def test_windows_lock_file_outlives_the_block_harmlessly(
+        self, tmp_path: Path
     ) -> None:
-        """Monkey-patch sys.platform to simulate Windows and verify the
-        sentinel-file fallback path executes without error.
-
-        We can't actually run on Windows here, but we can prove the
-        Windows-only codepath is well-formed (no NameError / undefined
-        attribute / syntax bugs). If the v3.0.0 spec ever loses its
-        only-Posix-tested status, this gives a small smoke signal.
-        """
-        import sys
-
-        monkeypatch.setattr(sys, "platform", "win32")
+        """The lock is the OS's, not the file's existence: a lock file left on
+        disk (or by a killed process) never blocks the next writer."""
         target = tmp_path / "winlock.yaml"
 
-        # Single acquire-release should leave no sentinel file behind.
         with atomic.file_lock(target):
-            sentinel = target.with_suffix(target.suffix + ".lock")
-            assert sentinel.exists(), (
-                "Windows sentinel codepath should create the .lock "
-                "marker inside the with-block"
-            )
-        sentinel = target.with_suffix(target.suffix + ".lock")
-        assert not sentinel.exists(), (
-            "Windows sentinel must be unlinked on context exit"
-        )
+            lock_file = target.with_name("winlock.yaml.oslock")
+            assert lock_file.exists()
+        assert lock_file.exists()
+        with atomic.file_lock(target):
+            pass

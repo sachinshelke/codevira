@@ -1520,6 +1520,9 @@ def cmd_bootstrap_roadmap():
 
 
 if __name__ == "__main__":
+    from mcp_server._console import ensure_utf8_streams
+
+    ensure_utf8_streams()
     parser = argparse.ArgumentParser(
         description="Codevira Codebase Indexer (SQLite + ChromaDB + SHA256)"
     )

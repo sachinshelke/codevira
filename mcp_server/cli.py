@@ -513,27 +513,26 @@ def cmd_init() -> None:
     cmd_path, python_exe = _resolve_command()
     project_path = str(cwd)
 
-    is_python_fallback = cmd_path == python_exe
     print()
     print("  For other AI tools, add this to their MCP config:")
     print()
-    print("  {")
-    print('    "mcpServers": {')
-    print('      "codevira": {')
-    if is_python_fallback:
-        print(f'        "command": "{python_exe}",')
-        print(
-            f'        "args": ["-m", "mcp_server", "--project-dir", "{project_path}"]'
-        )
-    else:
-        print(f'        "command": "{cmd_path}",')
-        print(f'        "args": ["--project-dir", "{project_path}"]')
-    print("      }")
-    print("    }")
-    print("  }")
+    for line in _mcp_config_snippet(cmd_path, python_exe, project_path).splitlines():
+        print(f"  {line}")
     print()
     print("  Verify: ask your agent to call get_roadmap()")
     print()
+
+
+def _mcp_config_snippet(cmd_path: str, python_exe: str, project_path: str) -> str:
+    """The copy-paste ``mcpServers`` block. ``json.dumps`` escapes the
+    backslashes of Windows paths, which hand-built strings did not."""
+    import json
+
+    args = ["--project-dir", project_path]
+    if cmd_path == python_exe:  # no codevira binary: run the module
+        args = ["-m", "mcp_server", *args]
+    entry = {"command": cmd_path, "args": args}
+    return json.dumps({"mcpServers": {"codevira": entry}}, indent=2)
 
 
 #: How long `codevira index` waits for another process's reindex. Bounded because
@@ -696,6 +695,10 @@ def cmd_serve(
 
 
 def main() -> None:
+    from mcp_server._console import ensure_utf8_streams
+
+    ensure_utf8_streams()
+
     # Pre-parse --project-dir before argparse so we can initialize paths early.
     raw_args = sys.argv[1:]
     project_dir = _set_project_dir_early(raw_args)

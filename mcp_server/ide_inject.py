@@ -19,6 +19,7 @@ import contextlib
 import contextvars
 import json
 import logging
+import os
 import re
 import shutil
 import sys
@@ -258,7 +259,7 @@ def _claude_desktop_config_path() -> Path:
             / "claude_desktop_config.json"
         )
     elif sys.platform == "win32":
-        appdata = Path(sys.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+        appdata = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
         return appdata / "Claude" / "claude_desktop_config.json"
     else:
         # Linux / other

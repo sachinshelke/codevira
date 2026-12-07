@@ -173,7 +173,7 @@ class SignalContext:
             from mcp_server.tools.graph import get_impact
 
             try:
-                rel = str(file_path.relative_to(self.project_root))
+                rel = file_path.relative_to(self.project_root).as_posix()
             except ValueError:
                 rel = str(file_path)
             result = get_impact(rel, summary_only=False)  # type: ignore[arg-type]

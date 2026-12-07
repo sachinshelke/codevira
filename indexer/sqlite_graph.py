@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 from contextlib import contextmanager
 from typing import Any
+from mcp_server._relpath import to_posix
 
 logger = logging.getLogger(__name__)
 
@@ -371,7 +372,7 @@ class SQLiteGraph:
     def get_node_by_path(self, file_path: str) -> dict | None:
         cur = self.conn.execute(
             'SELECT * FROM nodes WHERE file_path = ? AND kind = "file" LIMIT 1',
-            (file_path,),
+            (to_posix(file_path),),
         )
         row = cur.fetchone()
         return dict(row) if row else None

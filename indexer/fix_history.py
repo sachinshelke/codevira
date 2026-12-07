@@ -30,6 +30,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from mcp_server._relpath import to_posix
 
 
 @dataclass(frozen=True)
@@ -217,6 +218,7 @@ def record_fix(
 
     ``source`` must be ``"manual"`` or ``"git"``.
     """
+    file_path = to_posix(file_path)
     if source not in ("manual", "git"):
         raise ValueError(f"source must be 'manual' or 'git', got {source!r}")
     if source == "git" and not commit_sha:
@@ -273,11 +275,11 @@ def lookup(project_root: Path, file_path: str | Path) -> list[dict[str, Any]]:
 
     if isinstance(file_path, Path):
         try:
-            rel = str(file_path.resolve().relative_to(project_root.resolve()))
+            rel = file_path.resolve().relative_to(project_root.resolve()).as_posix()
         except ValueError:
             rel = str(file_path)
     else:
-        rel = str(file_path)
+        rel = to_posix(str(file_path))
 
     try:
         conn, db_lock = _connect_locked(project_root)

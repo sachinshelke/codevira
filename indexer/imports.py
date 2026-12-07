@@ -306,7 +306,7 @@ def _probe_ts_file(base_no_ext: Path, project_root: Path) -> str | None:
             continue
         resolved = c.resolve()
         try:
-            return str(resolved.relative_to(root))
+            return resolved.relative_to(root).as_posix()
         except ValueError:
             continue
     return None
@@ -344,13 +344,13 @@ def _resolve_ts_import(
     for ext in [".ts", ".tsx", ".js", ".go", ".rs"]:
         candidate = project_root / f"{raw_module}{ext}"
         if candidate.exists():
-            return str(candidate.relative_to(project_root))
+            return candidate.relative_to(project_root).as_posix()
 
     # Try as directory with index file
     for index in ["index.ts", "index.tsx", "index.js", "mod.rs"]:
         candidate = project_root / raw_module / index
         if candidate.exists():
-            return str(candidate.relative_to(project_root))
+            return candidate.relative_to(project_root).as_posix()
 
     # Go: package paths like 'project/internal/services'
     # Try mapping to directory with .go files
@@ -358,7 +358,7 @@ def _resolve_ts_import(
     if candidate_dir.is_dir():
         go_files = list(candidate_dir.glob("*.go"))
         if go_files:
-            return str(go_files[0].relative_to(project_root))
+            return go_files[0].relative_to(project_root).as_posix()
 
     return None
 
@@ -457,9 +457,9 @@ def _extract_imports_python(file_path: str, project_root: str) -> list[str]:
         ]
         for candidate in candidates:
             if candidate.exists():
-                return str(candidate.relative_to(project_root_path))
+                return candidate.relative_to(project_root_path).as_posix()
         direct = project_root_path / Path(*parts[:-1]) / f"{parts[-1]}.py"
-        rel = str(direct.relative_to(project_root_path))
+        rel = direct.relative_to(project_root_path).as_posix()
         if (project_root_path / Path(*parts[:-1])).exists():
             return rel
         return None

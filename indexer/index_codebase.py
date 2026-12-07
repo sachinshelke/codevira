@@ -342,7 +342,7 @@ def _get_changed_files(db: SQLiteGraph) -> list[tuple[str, str]]:
         try:
             for p in _iter_source_candidates(watch_path, extensions, skip_dirs):
                 try:
-                    rel_path = str(p.relative_to(root))
+                    rel_path = p.relative_to(root).as_posix()
                     if rel_path in seen_paths:
                         continue
                     seen_paths.add(rel_path)
@@ -398,7 +398,7 @@ def _get_requested_files(file_paths: list[str]) -> list[tuple[str, str]]:
         abs_path = candidate if candidate.is_absolute() else _project_root() / candidate
 
         try:
-            rel_path = str(abs_path.resolve().relative_to(_project_root()))
+            rel_path = abs_path.resolve().relative_to(_project_root()).as_posix()
         except ValueError:
             continue
 

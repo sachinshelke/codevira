@@ -26,6 +26,7 @@ import logging
 import os
 from mcp_server.paths import cache_dir_for_data_dir, get_data_dir
 from indexer.sqlite_graph import SQLiteGraph
+from mcp_server._relpath import to_posix
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,8 @@ def get_decision_confidence(
     of decisions but all without file_path. We now distinguish those cases
     explicitly in the returned dict + interpretation text.
     """
+    if file_path:
+        file_path = to_posix(file_path)
     db = _get_db()
     try:
         confidence = db.get_decision_confidence(file_path=file_path, pattern=pattern)

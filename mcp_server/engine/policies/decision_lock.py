@@ -199,7 +199,7 @@ class DecisionLock(Policy):
 
         # The graph stores file_path as project-relative. Convert.
         try:
-            target_rel = str(event.target_file.relative_to(event.project_root))
+            target_rel = event.target_file.relative_to(event.project_root).as_posix()
         except ValueError:
             target_rel = str(event.target_file)
 

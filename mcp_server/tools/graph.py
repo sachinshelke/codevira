@@ -11,6 +11,7 @@ from mcp_server.paths import (
     get_project_root,
 )
 from indexer.sqlite_graph import SQLiteGraph
+from mcp_server._relpath import to_posix
 
 logger = logging.getLogger(__name__)
 
@@ -165,6 +166,7 @@ def get_node(file_path: str, full: bool = False) -> dict[str, Any]:
 
     For source code itself, call get_signature(file) or get_code(file, symbol).
     """
+    file_path = to_posix(file_path)
     _inert = _opt_in_gate(_NODE_NULL_COUNTS)
     if _inert is not None:
         _inert["file_path"] = file_path
@@ -365,6 +367,7 @@ def get_impact(
     {blast_radius, protected_count, high_stability_count} — ~80 tokens.
     Use this as a gate check before deciding to modify.
     """
+    file_path = to_posix(file_path)
     _inert = _opt_in_gate(_IMPACT_NULL_COUNTS)
     if _inert is not None:
         _inert["file_path"] = file_path
@@ -620,6 +623,7 @@ def query_graph(
     Query the call graph.
     query_type: 'callers' | 'callees' | 'tests' | 'dependents' | 'symbols'
     """
+    file_path = to_posix(file_path)
     _inert = _opt_in_gate()
     if _inert is not None:
         _inert["file_path"] = file_path

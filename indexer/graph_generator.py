@@ -22,6 +22,7 @@ from indexer.treesitter_parser import (
 from indexer.sqlite_graph import SQLiteGraph
 from indexer.imports import extract_imports
 from indexer.exclusions import count_files, walk_project
+from mcp_server._relpath import to_posix
 
 
 def _infer_layer(file_path: str) -> str:
@@ -356,7 +357,7 @@ def walk_source_files(
         ):
             for fname in filenames:
                 suffix = os.path.splitext(fname)[1]
-                rel = os.path.relpath(os.path.join(dirpath, fname), root)
+                rel = to_posix(os.path.relpath(os.path.join(dirpath, fname), root))
                 if "node_modules" in rel or ".venv" in rel:
                     continue
                 if suffix not in ext_set:
@@ -484,7 +485,7 @@ def _generate(
     # Which files to re-parse. Hashes are computed BEFORE parsing: if a file
     # changes in between, the stored hash is older than the parsed content and
     # the next pass redoes it; the other order would hide the change.
-    forced = set(force_paths or ())
+    forced = {to_posix(p) for p in force_paths or ()}
     hashes: dict[str, str] = {}
     to_process: list[str] = []
     for fp in current:

@@ -108,6 +108,7 @@ class TestIdentitySurvivesTheNetworkStack:
             },
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         assert out.returncode == 0, out.stderr
         assert out.stdout.strip().splitlines()[-1] == first

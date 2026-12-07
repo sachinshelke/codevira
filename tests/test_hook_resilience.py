@@ -99,6 +99,7 @@ def _run_hook(
         input=stdin_payload,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
         timeout=10,
     )
@@ -276,6 +277,7 @@ def test_hook_kill_switch_short_circuits(hook_name, event, tmp_path):
         input="{}",
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
         timeout=5,
     )

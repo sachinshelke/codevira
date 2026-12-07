@@ -71,6 +71,7 @@ def _run_g3(home: Path) -> subprocess.CompletedProcess:
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=180,
     )
     # Guard against the vacuous pass. "No rows leaked" is also true when

@@ -844,6 +844,7 @@ def test_cli_flags_parse_and_are_mutually_exclusive():
         [sys.executable, "-m", "mcp_server", "setup", "--daemon", "--no-daemon"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         cwd=REPO,
         env={**os.environ, "CODEVIRA_NO_UPDATE_CHECK": "1"},
     )
@@ -897,6 +898,7 @@ def _connect(project, cv_home, msgs, extra_env=None, timeout=60):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
         env=env,
         cwd=project,
     )

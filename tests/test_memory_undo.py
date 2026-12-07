@@ -281,6 +281,7 @@ class TestTheCliIsReachable:
             ["python3", "-m", "mcp_server.cli", "memory", "--help"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             cwd=Path(__file__).resolve().parents[1],
         )
         assert out.returncode == 0, out.stderr
@@ -292,6 +293,7 @@ class TestTheCliIsReachable:
             ["python3", "-m", "mcp_server.cli", "memory", "undo", "--help"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             cwd=Path(__file__).resolve().parents[1],
         )
         assert out.returncode == 0, out.stderr

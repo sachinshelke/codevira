@@ -82,7 +82,10 @@ class TestRuffIsPinnedIdentically:
         if not exe.exists():
             pytest.skip("no venv python")
         out = subprocess.run(
-            [str(exe), "-m", "ruff", "--version"], capture_output=True, text=True
+            [str(exe), "-m", "ruff", "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
         )
         if out.returncode != 0:
             pytest.skip("ruff not installed in the venv")

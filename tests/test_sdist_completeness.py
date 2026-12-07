@@ -59,6 +59,7 @@ def sdist_names(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
         [sys.executable, "-m", "build", "--sdist", "--outdir", str(out), str(REPO)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=600,
     )
     if proc.returncode != 0:

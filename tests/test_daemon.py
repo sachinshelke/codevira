@@ -119,6 +119,7 @@ def _start_daemon(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
     )
     info_file = home / "daemon" / "daemon.json"
     deadline = time.time() + 60
@@ -688,6 +689,7 @@ class TestListenerAndFiles:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=60,
         )
         assert r.returncode == 1
@@ -984,6 +986,7 @@ class TestCli:
             env=dict(os.environ, CODEVIRA_NO_UPDATE_CHECK="1"),
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=60,
         )
         assert r.returncode == 0
@@ -996,6 +999,7 @@ class TestCli:
             env=dict(os.environ, CODEVIRA_NO_UPDATE_CHECK="1"),
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=60,
         )
         assert r.returncode == 2

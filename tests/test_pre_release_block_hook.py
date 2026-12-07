@@ -69,6 +69,7 @@ def _run(command, tmp_path, *, tool_name="Bash", env_extra=None):
         input=payload,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
         timeout=20,
     )
@@ -407,7 +408,11 @@ def _commit(tmp_path, text):
     subprocess.run([*git, "add", "f"], cwd=tmp_path, check=True)
     subprocess.run([*git, "commit", "-qm", text], cwd=tmp_path, check=True)
     return subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True
+        ["git", "rev-parse", "HEAD"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     ).stdout.strip()
 
 

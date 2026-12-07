@@ -601,6 +601,7 @@ class TestHooksDegradeQuietly:
                 input=payload,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 env=env,
                 cwd=str(tmp_path),
                 timeout=60,
@@ -784,6 +785,7 @@ class _StdioServer:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",
             env=env,
             cwd=str(home),
         )

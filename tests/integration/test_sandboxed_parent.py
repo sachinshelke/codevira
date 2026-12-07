@@ -331,6 +331,7 @@ def _spawn_codevira_mcp(
         stderr=subprocess.PIPE,
         env=env,
         text=True,
+        encoding="utf-8",
         cwd=str(project_dir),
     )
 

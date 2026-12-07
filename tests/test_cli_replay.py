@@ -106,6 +106,7 @@ class TestCLIReplay:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
         assert result.returncode == 0, f"insights CLI failed: stderr={result.stderr!r}"
@@ -132,6 +133,7 @@ class TestCLIReplay:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
         assert result.returncode == 0
@@ -155,6 +157,7 @@ class TestCLIReplay:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
         assert result.returncode == 0
@@ -176,6 +179,7 @@ class TestCLIReplay:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
         assert result.returncode == 0
@@ -199,6 +203,7 @@ class TestCLIReplay:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
         assert result.returncode == 0
@@ -229,6 +234,7 @@ class TestCLIReplay:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
         assert result.returncode == 0
@@ -254,6 +260,7 @@ class TestCLIReplay:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
         # argparse rejects with rc != 0 (typically 2)
@@ -283,6 +290,7 @@ class TestCLIReplay:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
         assert result.returncode == 1, (
@@ -315,6 +323,7 @@ class TestCLIReplay:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
         assert result.returncode == 0

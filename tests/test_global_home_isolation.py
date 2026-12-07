@@ -59,6 +59,7 @@ def _child_global_home(env: dict[str, str]) -> str:
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert out.returncode == 0, out.stderr
     return out.stdout.strip().splitlines()[-1]

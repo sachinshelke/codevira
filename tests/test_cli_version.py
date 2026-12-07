@@ -29,6 +29,7 @@ def _run_cli(*args: str) -> subprocess.CompletedProcess:
         [sys.executable, "-m", "mcp_server", *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=15,
         cwd=str(_REPO_ROOT),
     )

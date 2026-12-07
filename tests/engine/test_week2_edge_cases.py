@@ -347,6 +347,7 @@ def git_project(tmp_path, monkeypatch):
             ["git", "-C", str(proj), *args],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
             timeout=10,
             env={

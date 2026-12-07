@@ -121,6 +121,7 @@ def _head_commit_epoch(project_root: Path) -> float:
         cwd=str(project_root),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     return float(result.stdout.strip())

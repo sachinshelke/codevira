@@ -138,6 +138,7 @@ def _run_cli(repo: Path, tmp_path: Path, *args: str) -> subprocess.CompletedProc
         [sys.executable, "-m", "mcp_server", "--project-dir", str(repo), *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
         cwd=str(repo),
     )

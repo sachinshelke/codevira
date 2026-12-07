@@ -163,6 +163,7 @@ def run_py(project: Path, code: str, timeout: int = 90) -> dict:
         env=_env(),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=timeout,
     )
     assert proc.returncode == 0, proc.stderr[-2000:]
@@ -667,6 +668,7 @@ class TestConcurrentStarts:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                encoding="utf-8",
             )
             for _ in range(8)
         ]

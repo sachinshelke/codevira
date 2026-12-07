@@ -259,6 +259,7 @@ class TestWorktreeLayout:
                 cwd=worktree,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 check=True,
             ).stdout.strip()
         )
@@ -287,7 +288,11 @@ class TestRangeEnforcementForCI:
         """Nothing is staged — the violation is already committed on a branch,
         exactly as it arrives in a pull request."""
         base = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
         ).stdout.strip()
         _git(repo, "checkout", "-q", "-b", "feature")
         (repo / "src" / "cache.py").write_text(
@@ -296,7 +301,11 @@ class TestRangeEnforcementForCI:
         _git(repo, "add", "-A")
         _git(repo, "commit", "-q", "-m", "add caching")
         head = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
         ).stdout.strip()
 
         # Index is clean: a --cached evaluation would see nothing at all.
@@ -305,6 +314,7 @@ class TestRangeEnforcementForCI:
             cwd=repo,
             capture_output=True,
             text=True,
+            encoding="utf-8",
         ).stdout.strip()
         assert staged == "", "precondition: nothing staged, this is a range"
 
@@ -315,14 +325,22 @@ class TestRangeEnforcementForCI:
 
     def test_a_clean_range_passes(self, repo: Path) -> None:
         base = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
         ).stdout.strip()
         _git(repo, "checkout", "-q", "-b", "docs")
         (repo / "README.md").write_text("# hello\n")
         _git(repo, "add", "-A")
         _git(repo, "commit", "-q", "-m", "docs")
         head = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
         ).stdout.strip()
         assert git_hooks.evaluate(repo, base=base, head=head) == []
 

@@ -42,6 +42,7 @@ def _config_files(home: Path) -> list[Path]:
         / "Claude"
         / "claude_desktop_config.json",
         home / ".config" / "Claude" / "claude_desktop_config.json",
+        home / "AppData" / "Roaming" / "Claude" / "claude_desktop_config.json",
     ]
 
 

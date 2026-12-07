@@ -24,7 +24,6 @@ import asyncio
 import json
 import os
 import plistlib
-import signal
 import socket
 import subprocess
 import sys
@@ -36,6 +35,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from mcp_server import _procs
 from mcp_server import daemon_lifecycle as lc
 from mcp_server import daemon_service as svc_mod
 
@@ -73,16 +73,23 @@ def home(tmp_path, monkeypatch):
     info = lc.read_info()
     if info is not None and lc.pid_alive(info["pid"]):
         try:
-            os.kill(info["pid"], signal.SIGKILL)
+            _procs.terminate(info["pid"], force=True)
         except OSError:
             pass
     for pid in list(lc._children):
         try:
-            os.kill(pid, signal.SIGKILL)
+            _procs.terminate(pid, force=True)
         except OSError:
             pass
         lc._children[pid].wait()
     lc._children.clear()
+
+
+def _assert_mode(path, mode):
+    """Windows has no POSIX mode bits to check; there the ACL of the user's
+    profile folder is what keeps these files private."""
+    if sys.platform != "win32":
+        assert path.stat().st_mode & 0o777 == mode, path.name
 
 
 class FakeLaunchctl:
@@ -166,7 +173,7 @@ class TestRealLifecycle:
         assert st["running"] and st["pid"] == info["pid"] and st["port"] == info["port"]
         assert st["version"] == st["installed_version"] and not st["version_mismatch"]
         assert (home / "logs" / "daemon.log").exists()
-        assert (home / "daemon" / "daemon.json").stat().st_mode & 0o777 == 0o600
+        _assert_mode(home / "daemon" / "daemon.json", 0o600)
 
         res = lc.stop(timeout=15)
         assert res["stopped"] and res["pid"] == info["pid"]
@@ -305,10 +312,10 @@ class TestStaleState:
         tok.chmod(0o644)
         lc.start(timeout=30)  # idempotent path still repairs the token file
         assert tok.read_text().strip()
-        assert tok.stat().st_mode & 0o777 == 0o600
+        _assert_mode(tok, 0o600)
         tok.unlink()
         assert lc.token()
-        assert tok.stat().st_mode & 0o777 == 0o600
+        _assert_mode(tok, 0o600)
 
 
 # ── version check on upgrade ────────────────────────────────────────────────
@@ -409,7 +416,7 @@ class TestToken:
     def test_token_matches_the_file(self, home):
         t = lc.token()
         assert t == (home / "daemon" / "token").read_text().strip()
-        assert (home / "daemon" / "token").stat().st_mode & 0o777 == 0o600
+        _assert_mode(home / "daemon" / "token", 0o600)
 
     def test_rotate_takes_effect_without_a_restart(self, home):
         info = lc.start(port=0, timeout=30)
@@ -417,7 +424,7 @@ class TestToken:
         assert _auth_status(info["port"], old) != 401
         res = lc.rotate_token()
         assert res["token"] != old and res["restarted"] is False
-        assert (home / "daemon" / "token").stat().st_mode & 0o777 == 0o600
+        _assert_mode(home / "daemon" / "token", 0o600)
         assert _auth_status(info["port"], old) == 401
         assert _auth_status(info["port"], res["token"]) != 401
         assert lc.find_running()["pid"] == info["pid"], "daemon was restarted"
@@ -503,8 +510,7 @@ class TestInstall:
             res = lc.stop(timeout=0.5, service=_ctl(plist, fake))
             assert "bootout" in fake.verbs() and res["stopped"]
         finally:
-            if lc.pid_alive(info["pid"]):
-                os.kill(info["pid"], signal.SIGKILL)
+            _procs.terminate(info["pid"], force=True)
 
     def test_status_shows_agent_state(self, home, plist):
         st = lc.status(_ctl(plist))
@@ -692,6 +698,7 @@ class TestRestartAfterUpgrade:
         vfile = tmp_path / "version.py"
         vfile.write_text('__version__ = "1.0.0"\n')
         (tmp_path / "d").mkdir()
+        after = None
         d = _start_daemon(
             tmp_path / "d",
             env_extra={
@@ -717,8 +724,14 @@ class TestRestartAfterUpgrade:
                     pass
                 time.sleep(0.1)
             assert after is not None, "daemon did not restart after the upgrade"
-            assert after["pid"] == first["pid"] == d.proc.pid
-            assert d.proc.poll() is None
+            if sys.platform == "win32":
+                # Windows cannot replace a process image, so a replacement
+                # with a new pid takes over and the old daemon exits.
+                assert after["pid"] != first["pid"] == d.proc.pid
+                d.proc.wait(timeout=15)
+            else:
+                assert after["pid"] == first["pid"] == d.proc.pid
+                assert d.proc.poll() is None
             r = httpx.post(
                 f"http://127.0.0.1:{port}/mcp",
                 headers={
@@ -732,6 +745,8 @@ class TestRestartAfterUpgrade:
             assert r.status_code == 200
         finally:
             _stop_daemon(d)
+            if after is not None:
+                _procs.terminate(after["pid"], force=True)
 
 
 # ── the daemon log stays bounded ───────────────────────────────────────────

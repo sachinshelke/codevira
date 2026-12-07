@@ -196,6 +196,10 @@ if sys.platform == "win32":
         _setenv(self, name, value, prepend)
         if name == "HOME":
             _setenv(self, "USERPROFILE", value, prepend)
+            # Editor configs live here on Windows, not under HOME. A test that
+            # moves home must not keep writing the real Claude Desktop config.
+            _setenv(self, "APPDATA", os.path.join(value, "AppData", "Roaming"))
+            _setenv(self, "LOCALAPPDATA", os.path.join(value, "AppData", "Local"))
 
     pytest.MonkeyPatch.setenv = _setenv_with_profile
 

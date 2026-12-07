@@ -45,12 +45,16 @@ import logging
 import os
 import re
 import secrets
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 from urllib.parse import parse_qs, urlsplit
+
+from mcp_server import _procs
 
 logger = logging.getLogger("codevira.daemon")
 
@@ -797,7 +801,14 @@ def bind_loopback(port: int) -> Any:
     ``tests/test_egress_boundary.py`` enforces: the daemon LISTENS, it never
     dials out. The helper reports a busy port by exiting; that is turned back
     into the ``OSError`` callers expect.
+
+    Windows needs a socket option uvicorn's helper does not set, so there the
+    socket comes from ``egress``.
     """
+    if sys.platform == "win32":
+        from mcp_server.egress import bind_loopback_socket
+
+        return bind_loopback_socket(port)
     import uvicorn
 
     config = uvicorn.Config("mcp_server.daemon:create_app", host=BIND_HOST, port=port)
@@ -807,10 +818,33 @@ def bind_loopback(port: int) -> Any:
         raise OSError(f"{BIND_HOST}:{port} is already in use") from exc
 
 
+def _restart_in_place(argv: list[str]) -> None:
+    """Run ``argv`` (``[python, ...]``) in this daemon's place.
+
+    POSIX replaces the process, so the pid stays and launchd keeps tracking
+    it. Windows has no such call (``os.execv`` starts a new process and does
+    not quote arguments), so a detached replacement is started instead and
+    the caller exits.
+    """
+    if sys.platform != "win32":
+        os.execv(argv[0], argv)
+        return
+    env = dict(os.environ)
+    python = _procs.python_executable(env)
+    subprocess.Popen(
+        [python, *argv[1:]],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=sys.stdout,  # keeps appending to the daemon log
+        stderr=sys.stderr,
+        close_fds=True,
+        **_procs.detached_popen_kwargs(),
+    )
+
+
 def run_daemon(port: int = DEFAULT_PORT) -> int:
     """Run the daemon in the foreground until SIGINT/SIGTERM. Returns an exit code."""
     import atexit
-    import sys
     from datetime import datetime, timezone
 
     import uvicorn
@@ -911,7 +945,8 @@ def run_daemon(port: int = DEFAULT_PORT) -> int:
             str(real_port),
         ]
         try:
-            os.execv(sys.executable, argv)  # same pid; launchd keeps tracking it
+            _restart_in_place(argv)
+            return 0  # reached only on Windows, where a replacement now runs
         except OSError as exc:
             # Exit non-zero so launchd (KeepAlive: SuccessfulExit=false) restarts it.
             print(f"Error: could not restart after upgrade: {exc}", file=sys.stderr)

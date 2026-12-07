@@ -237,7 +237,8 @@ class TestInitInDaemonMode:
         assert "MCP mode: shared daemon" in out
         assert env.ensure_calls, "the daemon must be started when needed"
         # the token lives only in the user-level file, which is 0600
-        assert (env.claude.stat().st_mode & 0o777) == 0o600
+        if sys.platform != "win32":  # no POSIX mode bits; the profile ACL
+            assert (env.claude.stat().st_mode & 0o777) == 0o600
         for p in env.proj.rglob("*"):
             if p.is_file() and ".git" not in p.parts:
                 assert TOKEN not in p.read_text(errors="ignore"), p

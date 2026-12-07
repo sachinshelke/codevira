@@ -296,6 +296,12 @@ def test_antigravity_key_matches_the_stdio_writer(env, monkeypatch):
 # ── Codex (TOML, edited as text) ───────────────────────────────────────────
 
 
+def _q(path) -> str:
+    """``path`` as it is written inside a TOML basic string (Windows paths
+    have backslashes, which must be escaped there)."""
+    return json.dumps(str(path), ensure_ascii=False)[1:-1]
+
+
 def _codex_before(e) -> str:
     return f'''# Codex CLI config -- hand edited, keep my comments
 model = "gpt-5-codex"
@@ -313,7 +319,7 @@ http_headers = {{ "X-Figma-Region" = "us-east-1" }}
 # codevira for proj (stdio, set up by `codevira setup`)
 [mcp_servers.codevira-proj]
 command = "{CMD}"
-args = ["--project-dir", "{e.proj}"]
+args = ["--project-dir", "{_q(e.proj)}"]
 tool_timeout_sec = 90
 
 [mcp_servers.codevira-proj.env]
@@ -321,7 +327,7 @@ CODEVIRA_IDE = "codex"
 
 [mcp_servers.codevira-other]
 command = "{CMD}"
-args = ["--project-dir", "{e.other}"]
+args = ["--project-dir", "{_q(e.other)}"]
 
 [mcp_servers.docs]
 command = "npx"
@@ -333,7 +339,7 @@ instructions = """
 a [mcp_servers.fake] line inside a string
 """
 
-[projects."{e.proj}"]
+[projects."{_q(e.proj)}"]
 trust_level = "trusted"
 '''
 
@@ -359,7 +365,7 @@ def _codex_daemon_block(e, name="codevira-proj"):
         f"[mcp_servers.{name}]\n"
         f'url = "{URL}"\n'
         f'http_headers = {{ "Authorization" = "Bearer {TOKEN}", '
-        f'"X-Codevira-Project" = "{e.proj}", "X-Codevira-IDE" = "codex" }}\n'
+        f'"X-Codevira-Project" = "{_q(e.proj)}", "X-Codevira-IDE" = "codex" }}\n'
     )
 
 
@@ -372,7 +378,7 @@ def test_codex_entry_replaces_only_its_own_table(env, monkeypatch):
     old_block = (
         "[mcp_servers.codevira-proj]\n"
         f'command = "{CMD}"\n'
-        f'args = ["--project-dir", "{env.proj}"]\n'
+        f'args = ["--project-dir", "{_q(env.proj)}"]\n'
         "tool_timeout_sec = 90\n\n"
         "[mcp_servers.codevira-proj.env]\n"
         'CODEVIRA_IDE = "codex"\n'
@@ -573,7 +579,9 @@ def test_codex_token_only_in_user_level_file_with_mode_0600(env, monkeypatch):
     project_codex.parent.mkdir()
     project_codex.write_text('model = "p"\n')
     _run(True, [env.proj])
-    assert TOKEN in cfg.read_text() and (cfg.stat().st_mode & 0o777) == 0o600
+    assert TOKEN in cfg.read_text()
+    if sys.platform != "win32":  # no POSIX mode bits; the profile ACL covers it
+        assert (cfg.stat().st_mode & 0o777) == 0o600
     assert project_codex.read_text() == 'model = "p"\n'
     leaked = [
         str(f)
@@ -597,7 +605,7 @@ def test_codex_reuses_an_existing_entry_name_for_the_project(env, monkeypatch):
     text = (
         "[mcp_servers.codevira-memory]\n"
         f'command = "{CMD}"\n'
-        f'args = ["--project-dir", "{env.proj}"]\n'
+        f'args = ["--project-dir", "{_q(env.proj)}"]\n'
     )
     cfg = _codex_setup(env, monkeypatch, text)
     _run(True, [env.proj])
@@ -814,7 +822,8 @@ def test_token_is_never_written_into_a_project_level_file(env, monkeypatch):
         env.home / ".gemini" / "antigravity" / "mcp_config.json",
     ):
         assert TOKEN in f.read_text()
-        assert (f.stat().st_mode & 0o077) == 0, f
+        if sys.platform != "win32":  # no POSIX mode bits; the profile ACL
+            assert (f.stat().st_mode & 0o077) == 0, f
 
 
 def test_project_level_files_are_not_created(env, monkeypatch):

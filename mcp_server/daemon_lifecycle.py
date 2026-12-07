@@ -28,14 +28,12 @@ import contextlib
 import json
 import os
 import secrets
-import signal
 import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Any
 
-from mcp_server import egress
+from mcp_server import _procs, egress
 from mcp_server.daemon import (
     DEFAULT_PORT,
     daemon_dir,
@@ -89,30 +87,12 @@ def pid_alive(pid: int) -> bool:
             _children.pop(pid, None)
             return False
         return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True  # exists, owned by someone else
-    except OSError:
-        return False
-    return True
+    return _procs.pid_alive(pid)
 
 
 def _is_daemon_process(pid: int) -> bool:
-    """Does ``ps`` show ``pid`` running a codevira daemon? (Health-less check.)"""
-    try:
-        out = subprocess.run(
-            ["ps", "-p", str(pid), "-o", "command="],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=5,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return False
+    """Is ``pid`` running a codevira daemon? (Health-less check.)"""
+    out = _procs.command_line(pid)
     return "daemon" in out and ("mcp_server" in out or "codevira" in out)
 
 
@@ -245,16 +225,17 @@ def _spawn(port: int, timeout: float) -> dict[str, Any]:
     env["PYTHONPATH"] = os.pathsep.join(
         p for p in (pkg_root, env.get("PYTHONPATH", "")) if p
     )
+    python = _procs.python_executable(env)
     with open(log, "ab") as out:
         child = subprocess.Popen(
-            [sys.executable, "-m", "mcp_server", "daemon", "run", "--port", str(port)],
+            [python, "-m", "mcp_server", "daemon", "run", "--port", str(port)],
             stdin=subprocess.DEVNULL,
             stdout=out,
             stderr=out,
             cwd=str(get_global_home()),
             env=env,
-            start_new_session=True,
             close_fds=True,
+            **_procs.detached_popen_kwargs(),
         )
     _children[child.pid] = child
     deadline = time.monotonic() + timeout
@@ -344,21 +325,19 @@ def start(
 
 
 def _signal_and_wait(pid: int, timeout: float) -> None:
-    with contextlib.suppress(ProcessLookupError):
-        os.kill(pid, signal.SIGTERM)
+    _procs.terminate(pid)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if not pid_alive(pid):
             return
         time.sleep(_POLL_S)
-    with contextlib.suppress(ProcessLookupError):
-        os.kill(pid, signal.SIGKILL)
+    _procs.terminate(pid, force=True)
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
         if not pid_alive(pid):
             return
         time.sleep(_POLL_S)
-    raise DaemonError(f"Process {pid} would not exit even after SIGKILL.")
+    raise DaemonError(f"Process {pid} would not exit even when forced.")
 
 
 def stop(

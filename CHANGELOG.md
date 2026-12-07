@@ -27,6 +27,7 @@ memory could be written to the wrong place or without a lock.
 - Duplicate-project cleanup no longer prefers the internal storage entry over the real project.
 - `register-all` skips git worktrees and temporary folders.
 - Shell scripts are checked out with LF line endings.
+- The git commit guard now blocks changes to locked files with non-English names (any platform).
 
 ### Added
 

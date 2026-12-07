@@ -1,3 +1,7 @@
 
 # Codevira — deterministic id-collision merge for the decision log
 .codevira/decisions.jsonl merge=codevira-jsonl
+
+# Shell scripts run under bash, which cannot read CRLF line endings.
+*.sh text eol=lf
+scripts/codevira-memory text eol=lf

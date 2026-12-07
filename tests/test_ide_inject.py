@@ -1033,7 +1033,9 @@ class TestInjectIdeConfigIntegration:
         assert "codevira" not in (data.get("mcpServers") or {})
         # a scoped entry pinned to THIS project
         scoped = (
-            (data.get("projects") or {}).get(str(project), {}).get("mcpServers", {})
+            (data.get("projects") or {})
+            .get(ide_inject.claude_project_key(project), {})
+            .get("mcpServers", {})
         )
         cv = {k: v for k, v in scoped.items() if "codevira" in k.lower()}
         assert len(cv) == 1 and next(iter(cv)).startswith("codevira-")

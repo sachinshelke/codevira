@@ -288,11 +288,20 @@ def _rewrite_surface(
 
     added = 0
     if scope == SCOPE_PER_PROJECT:
+        from mcp_server.ide_inject import claude_project_key
+
         projmap = data.setdefault("projects", {})
         for p in projects:
-            servers = projmap.setdefault(p, {}).setdefault("mcpServers", {})
-            if _daemon_pinned(servers):
+            key = claude_project_key(p)
+            # Any spelling of this project's path, so a daemon entry written
+            # under an older one is still seen.
+            if any(
+                _daemon_pinned(pd.get("mcpServers") or {})
+                for k, pd in projmap.items()
+                if (k == key or _same(k, p)) and isinstance(pd, dict)
+            ):
                 continue  # this project is on the shared daemon: keep it
+            servers = projmap.setdefault(key, {}).setdefault("mcpServers", {})
             servers[slug(p)] = _named_entry(cmd_path, python_exe, p, ide)
             added += 1
     elif scope == SCOPE_SINGLE_DYNAMIC:

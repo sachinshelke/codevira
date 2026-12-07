@@ -17,6 +17,7 @@ from pathlib import Path
 
 
 from mcp_server import register_all as ra
+from mcp_server.ide_inject import claude_project_key
 
 
 class TestSlug:
@@ -310,7 +311,8 @@ class TestRegisterAllEndToEnd:
         assert slugs == {"codevira-lh", "codevira-udap"}
 
         ccd = json.loads(cc.read_text())
-        assert ccd["projects"][lh]["mcpServers"]["codevira-lh"]["args"] == [
+        lh_key = claude_project_key(lh)
+        assert ccd["projects"][lh_key]["mcpServers"]["codevira-lh"]["args"] == [
             "--project-dir",
             lh,
         ]

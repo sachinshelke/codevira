@@ -348,14 +348,20 @@ def _claude_surfaces(root: str, ctx: Ctx) -> list[Surface]:
 
     # Entry name stays what the client already has, so tool names and any
     # permission allow-lists keep matching.
+    # The entry goes under the key Claude Code reads, whatever spelling of
+    # this project's path an older entry used.
     data = _peek(cfg)
-    where = root
-    for proj in data.get("projects") or {}:
-        if _same_path(proj, root):
-            where = proj
-            break
-    scoped = _servers(data, where, create=False) or {}
-    existing = [k for k in scoped if _ours(k)]
+    where = _ide.claude_project_key(root)
+
+    def spellings(d: dict) -> list[str]:
+        return [p for p in d.get("projects") or {} if p == where or _same_path(p, root)]
+
+    existing = [
+        k
+        for proj in spellings(data)
+        for k in (_servers(data, proj, create=False) or {})
+        if _ours(k)
+    ]
     in_mcp_json = [k for k in (_peek(mcp_json).get("mcpServers") or {}) if _ours(k)]
     from mcp_server.register_all import slug
 
@@ -363,9 +369,10 @@ def _claude_surfaces(root: str, ctx: Ctx) -> list[Surface]:
 
     def apply(d: dict) -> list[dict]:
         ch: list[dict] = []
-        m = _servers(d, where, create=False) or {}
-        for k in [k for k in m if _ours(k) and k != name]:
-            ch += _put(d, where, k, None, root)
+        for proj in spellings(d):
+            m = _servers(d, proj, create=False) or {}
+            for k in [k for k in m if _ours(k) and (proj != where or k != name)]:
+                ch += _put(d, proj, k, None, root)
         ch += _put(d, where, name, ctx.claude_code(root), root)
         return ch
 

@@ -918,7 +918,9 @@ class TestClaudeCodeRegistrationIsPerProject:
 
     def test_writes_a_project_dir_pinned_scoped_entry(self, isolated: Path):
         cj = self._run(isolated)
-        proj = (cj.get("projects") or {}).get(str(isolated)) or {}
+        from mcp_server.ide_inject import claude_project_key
+
+        proj = (cj.get("projects") or {}).get(claude_project_key(isolated)) or {}
         cv = {
             k: v
             for k, v in (proj.get("mcpServers") or {}).items()

@@ -241,6 +241,19 @@ def _claude_global_config_path() -> Path:
     return Path.home() / ".claude.json"
 
 
+def claude_project_key(project_root: Path | str) -> str:
+    """The ``~/.claude.json`` ``projects`` key Claude Code looks a project up by.
+
+    Claude Code keys a project by its working directory, spelled with forward
+    slashes on Windows (``C:/DEVLOP/app``). An entry under the backslash
+    spelling is never read: with Claude Code 2.1.319, ``claude mcp list`` run
+    in the project reported no servers until the same entry moved to the
+    forward-slash key. Elsewhere the path is the key as given.
+    """
+    key = str(project_root)
+    return key.replace("\\", "/") if os.name == "nt" else key
+
+
 def _claude_cli_path() -> str | None:
     """Return absolute path to the ``claude`` CLI binary if installed.
 
@@ -1307,7 +1320,7 @@ def inject_scoped_claude_code(
     Desktop paths register (D00012C / v3.7.1 fix B); this brings Claude Code in
     line and REUSES ``register_all``'s entry builder so the two cannot drift.
     """
-    from mcp_server.register_all import _named_entry, slug
+    from mcp_server.register_all import _named_entry, _same, slug
 
     config_path = _claude_global_config_path()
 
@@ -1343,18 +1356,36 @@ def inject_scoped_claude_code(
 
     # 2. Write the pinned per-project entry (replacing any stale codevira* for
     #    this project). One MCP per project, hard-bound to its --project-dir.
+    #    The entry goes under the key Claude Code reads (claude_project_key);
+    #    codevira entries under any other spelling of this project's path
+    #    (written before that fix) are invisible to Claude Code and removed.
     root = str(project_root)
-    proj = data.setdefault("projects", {}).setdefault(root, {})
-    servers = proj.setdefault("mcpServers", {})
-    if any(
-        (k == "codevira" or k.startswith("codevira-")) and _would_downgrade(v, {})
-        for k, v in servers.items()
-    ):
+    key = claude_project_key(root)
+    projects = data.setdefault("projects", {})
+    if not isinstance(projects.get(key), dict):
+        projects[key] = {}
+    if not isinstance(projects[key].get("mcpServers"), dict):
+        projects[key]["mcpServers"] = {}
+    maps = [
+        pdata["mcpServers"]
+        for p, pdata in projects.items()
+        if (p == key or _same(p, root))
+        and isinstance(pdata, dict)
+        and isinstance(pdata.get("mcpServers"), dict)
+    ]
+
+    def _ours(k: str) -> bool:
+        return k == "codevira" or k.startswith("codevira-")
+
+    if any(_ours(k) and _would_downgrade(v, {}) for m in maps for k, v in m.items()):
         # Already on the shared daemon: keep it, write nothing.
         return str(config_path)
-    for k in [k for k in servers if k == "codevira" or k.startswith("codevira-")]:
-        servers.pop(k, None)
-    servers[slug(root)] = _named_entry(cmd_path, python_exe, root, "claude_code")
+    for m in maps:
+        for k in [k for k in m if _ours(k)]:
+            m.pop(k, None)
+    projects[key]["mcpServers"][slug(root)] = _named_entry(
+        cmd_path, python_exe, root, "claude_code"
+    )
 
     _write_json_safe(config_path, data)
     return str(config_path)

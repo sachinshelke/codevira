@@ -121,7 +121,8 @@ def _plist(e) -> Path:
 
 def _entries(e, root: Path) -> dict:
     data = json.loads(e.claude.read_text(encoding="utf-8"))
-    return (data.get("projects", {}).get(str(root), {})).get("mcpServers", {})
+    key = ide.claude_project_key(root)
+    return (data.get("projects", {}).get(key, {})).get("mcpServers", {})
 
 
 def _run_cli(monkeypatch, capsys, cwd: Path, *argv: str) -> tuple[int, str, str]:
@@ -379,10 +380,11 @@ class TestNeverDowngrade:
         )
         ra.register_all()
         data = json.loads(env.claude.read_text())
+        # untouched, under the key it was seeded with
         mine = data["projects"][str(env.proj)]["mcpServers"]
         assert list(mine) == ["codevira-p"] and mine["codevira-p"]["url"] == URL
         # the project that was NOT on the daemon is registered as before
-        other = data["projects"][str(env.other)]["mcpServers"]
+        other = data["projects"][ide.claude_project_key(env.other)]["mcpServers"]
         assert other and all(_is_stdio(v) for v in other.values())
 
     def test_explicit_opt_out_is_the_only_way_down(self, env):

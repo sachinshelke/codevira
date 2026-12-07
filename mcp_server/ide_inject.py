@@ -263,11 +263,39 @@ def _claude_desktop_config_path() -> Path:
             / "claude_desktop_config.json"
         )
     elif sys.platform == "win32":
-        appdata = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
-        return appdata / "Claude" / "claude_desktop_config.json"
+        return _claude_desktop_windows_config_path()
     else:
         # Linux / other
         return Path.home() / ".config" / "Claude" / "claude_desktop_config.json"
+
+
+def _claude_desktop_windows_config_path() -> Path:
+    r"""Pick the config the installed Windows build actually reads.
+
+    The classic installer uses ``%APPDATA%\Claude``. The Microsoft Store build
+    has used ``%LOCALAPPDATA%\Claude-Data\<package family>`` and, earlier, the
+    package's private ``LocalCache``. A config the app already wrote always
+    beats a folder it might write to.
+    """
+    name = "claude_desktop_config.json"
+    home = Path.home()
+    appdata = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+    local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    classic = appdata / "Claude" / name
+
+    store = sorted(
+        d for d in local.glob("Claude-Data/*") if "claude_" in d.name.lower()
+    )
+    written = [d / name for d in store if (d / name).is_file()]
+    if written:
+        return max(written, key=lambda p: p.stat().st_mtime)
+    if classic.is_file():
+        return classic
+    if store:
+        return store[0] / name
+    for package in sorted(local.glob("Packages/*Claude_*/LocalCache/Roaming/Claude")):
+        return package / name
+    return classic
 
 
 def _cursor_config_path(project_root: Path) -> Path:

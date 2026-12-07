@@ -31,6 +31,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -81,6 +82,12 @@ def _call(name: str, args: dict | None = None) -> dict:
 
 
 def _rename_away(old: Path, new: Path) -> None:
+    if sys.platform == "win32":
+        # Windows cannot rename a folder holding an open file, and the first
+        # tool call starts indexing that has the graph database open briefly.
+        for thread in threading.enumerate():
+            if thread.name.startswith("codevira-"):
+                thread.join(timeout=30)
     old.rename(new)
     assert not old.exists()
 

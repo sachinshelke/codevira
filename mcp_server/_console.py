@@ -8,6 +8,8 @@ on stdin. macOS and Linux already default to UTF-8 and are left alone.
 
 from __future__ import annotations
 
+import io
+import os
 import sys
 
 
@@ -23,3 +25,25 @@ def ensure_utf8_streams() -> None:
             reconfigure(encoding="utf-8", errors="replace")
         except (OSError, ValueError):
             continue  # already read from, or closed: keep what we have
+
+
+def keep_stdin_from_children() -> None:
+    """Windows: give the MCP input pipe to this process alone. Never raises.
+
+    While a read is pending on a pipe, any other process holding the same
+    handle blocks as it starts up. The server is nearly always waiting for the
+    next request, so a ``git`` it started inherited the pipe and never
+    returned. The server now reads a private copy and children get ``NUL``.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        private = os.dup(sys.stdin.fileno())  # not inherited by children
+        null = os.open(os.devnull, os.O_RDONLY)
+        os.dup2(null, 0)  # also moves the Win32 standard input handle
+        os.close(null)
+        sys.stdin = io.TextIOWrapper(
+            io.open(private, "rb"), encoding="utf-8", errors="replace"
+        )
+    except (AttributeError, OSError, ValueError):
+        return  # no usable input stream: nothing to protect

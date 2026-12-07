@@ -15,6 +15,8 @@ memory could be written to the wrong place or without a lock.
 ### Fixed (Windows)
 
 - `init`, `setup` and `doctor` no longer crash when output is captured on a cp1252 console.
+- Tool calls no longer hang: a `git` started by the MCP server could inherit the pipe the
+  server was reading and never return (`get_session_context` was one such call).
 - Claude Code hooks run: they are registered without a shell, so spaces in paths are safe.
   Run `codevira setup` again to replace the old entries.
 - `C:\`, `C:\Windows`, `Program Files` and `C:\Users` are refused as project folders.

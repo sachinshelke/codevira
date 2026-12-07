@@ -2255,6 +2255,11 @@ def main():
 
     logger = logging.getLogger("codevira.server")
 
+    # Before anything can start a child process (git, mostly).
+    from mcp_server._console import keep_stdin_from_children
+
+    keep_stdin_from_children()
+
     # Install global crash handler — catches unhandled exceptions
     try:
         from mcp_server.crash_logger import install_global_handler

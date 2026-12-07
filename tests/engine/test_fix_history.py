@@ -58,6 +58,16 @@ class TestRecordAndLookup:
         assert len(records) == 2
         assert records[0]["description"] == "second"  # newest first
 
+    def test_same_clock_tick_still_returns_newest_first(self, project, monkeypatch):
+        """Windows' clock steps every ~15 ms, so two fixes can share a time."""
+        monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+        record_fix(project, "src/x.py", 1, 1, "first", source="manual")
+        record_fix(project, "src/x.py", 2, 2, "second", source="manual")
+        assert [r["description"] for r in lookup(project, "src/x.py")] == [
+            "second",
+            "first",
+        ]
+
     def test_lookup_unrelated_file_returns_empty(self, project):
         record_fix(project, "src/a.py", 1, 1, "fix", source="manual")
         assert lookup(project, "src/b.py") == []

@@ -293,7 +293,7 @@ def lookup(project_root: Path, file_path: str | Path) -> list[dict[str, Any]]:
                        source, commit_sha, recorded_at
                 FROM fixes
                 WHERE file_path = ?
-                ORDER BY recorded_at DESC
+                ORDER BY recorded_at DESC, id DESC
                 """,
                 (rel,),
             ).fetchall()

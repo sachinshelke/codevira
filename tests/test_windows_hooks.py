@@ -293,7 +293,7 @@ def test_hooks_install_repairs_registrations_on_windows(home, monkeypatch):
 
     monkeypatch.setattr(entries, "uses_exec_form", lambda: True)
     monkeypatch.setattr(
-        ide_inject, "_resolve_command", lambda: (r"C:\codevira.exe", "py")
+        ide_inject, "_resolve_command", lambda: (r"C:\b\codevira.exe", "py")
     )
 
     assert cmd_hooks_install() == 0

@@ -639,9 +639,16 @@ def _install_hook_registrations(step: SetupStep, *, dry_run: bool) -> StepResult
     existing: dict = {}
     if settings_path.exists():
         try:
-            existing = json.loads(settings_path.read_text(encoding="utf-8"))
+            existing = json.loads(settings_path.read_text(encoding="utf-8-sig"))
             if not isinstance(existing, dict):
                 existing = {}
+        except UnicodeDecodeError:
+            return StepResult(
+                step,
+                False,
+                "failed",
+                error="settings.json is not saved as UTF-8; re-save it and re-run",
+            )
         except (OSError, json.JSONDecodeError):
             # Don't clobber unreadable settings — bail out as a soft fail
             return StepResult(

@@ -195,7 +195,7 @@ def _build_uninstall_plan(*, keep_data: bool) -> dict:
         try:
             import json as _json
 
-            data = _json.loads(claude_settings.read_text(encoding="utf-8"))
+            data = _json.loads(claude_settings.read_text(encoding="utf-8-sig"))
             hooks = data.get("hooks", {}) or {}
             # Detect codevira-tagged hook entries
             has_codevira_hook = False
@@ -416,7 +416,7 @@ def _remove_claude_hook_entries(path: Path) -> bool:
     """
     import json as _json
 
-    data = _json.loads(path.read_text(encoding="utf-8"))
+    data = _json.loads(path.read_text(encoding="utf-8-sig"))
     hooks = data.get("hooks") or {}
     modified = False
     for event_name in list(hooks.keys()):

@@ -138,7 +138,7 @@ def _is_valid_json(path: Path) -> bool:
     try:
         import json
 
-        json.loads(path.read_text(encoding="utf-8"))
+        json.loads(path.read_text(encoding="utf-8-sig"))
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -164,7 +164,7 @@ def _config_file_proves_install(path: Path) -> bool:
     if not path.is_file():
         return False
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         logger.warning("Could not read IDE config %s: %s", path, exc)
         return False
@@ -376,7 +376,7 @@ def _read_json_safe(path: Path) -> dict:
     if not path.exists():
         return {}
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as e:
         logger.warning("Could not read %s: %s", path, e)
         return {}
@@ -420,8 +420,13 @@ def _write_json_safe(path: Path, data: dict) -> None:
     # survives untouched.
     if path.exists():
         try:
-            existing_text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            existing_text = path.read_text(encoding="utf-8-sig")
+        except UnicodeDecodeError as e:
+            raise ConfigUnreadableError(
+                f"refusing to overwrite {path}: it is not saved as UTF-8 ({e}). "
+                f"Re-save it as UTF-8, then re-run."
+            )
+        except OSError:
             existing_text = ""
         if existing_text.strip():
             try:

@@ -64,7 +64,7 @@ def _iter_hooks(data: object) -> Iterable[dict]:
 def codevira_hooks_in(settings_path: Path) -> list[dict]:
     """Our hook objects in ``settings_path``; empty if absent or unreadable."""
     try:
-        data = json.loads(settings_path.read_text(encoding="utf-8"))
+        data = json.loads(settings_path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return []
     return [h for h in _iter_hooks(data) if is_codevira_hook(h)]

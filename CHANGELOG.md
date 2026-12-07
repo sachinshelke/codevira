@@ -28,6 +28,8 @@ memory could be written to the wrong place or without a lock.
 - `register-all` skips git worktrees and temporary folders.
 - Shell scripts are checked out with LF line endings.
 - The git commit guard now blocks changes to locked files with non-English names (any platform).
+- Editor configs and Claude Code settings saved with a byte-order mark are read. One that is
+  not UTF-8 is left alone; before, an editor config like that was overwritten (any platform).
 
 ### Added
 

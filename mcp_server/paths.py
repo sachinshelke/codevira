@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import re
 import subprocess
 import contextlib
@@ -731,7 +732,37 @@ def is_invalid_project_root(p: Path) -> str | None:
     for cand in candidates:
         if cand in _FORBIDDEN_PROJECT_ROOTS:
             return f"{cand} is a system directory, not a project."
+    if sys.platform == "win32":
+        for cand in candidates:
+            if _is_windows_system_dir(cand, home):
+                return f"{cand} is a system directory, not a project."
     return None
+
+
+def _is_windows_system_dir(cand: Path, home: Path | None) -> bool:
+    """Drive and share roots, Windows, Program Files, ProgramData, C:\\Users.
+
+    ``_FORBIDDEN_PROJECT_ROOTS`` lists POSIX paths, which never equal a path
+    with a drive letter, so Windows had no protection at all: a marker or a
+    write at ``C:\\`` made the whole drive one project. Windows paths compare
+    case-insensitively; the ``\\\\?\\`` long-path prefix is dropped first.
+    """
+    text = str(cand)
+    if text.startswith("\\\\?\\") and not text.startswith("\\\\?\\UNC\\"):
+        cand = Path(text[4:])
+    if cand.parent == cand:  # C:\ or \\server\share
+        return True
+    system_root = os.environ.get("SystemRoot")
+    if system_root and (cand == Path(system_root) or Path(system_root) in cand.parents):
+        return True
+    exact = [
+        os.environ.get(name)
+        for name in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData")
+    ]
+    exact.append(os.environ.get("SystemDrive", "C:") + "\\Users")
+    if home is not None:
+        exact.append(str(home.parent))
+    return any(value and cand == Path(value) for value in exact)
 
 
 class ProjectFolderMissingError(ValueError):

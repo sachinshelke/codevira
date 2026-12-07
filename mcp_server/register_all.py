@@ -38,7 +38,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from mcp_server.paths import is_invalid_project_root
+from mcp_server._relpath import to_posix
+from mcp_server.paths import is_ephemeral_project_path, is_invalid_project_root
 from mcp_server.ide_inject import (
     _antigravity_write_targets,
     _claude_desktop_config_path,
@@ -74,7 +75,10 @@ _JUNK_FRAGMENTS = (
 
 
 def _is_junk(path: str) -> bool:
-    return any(frag in path for frag in _JUNK_FRAGMENTS)
+    if any(frag in to_posix(path) for frag in _JUNK_FRAGMENTS):
+        return True
+    # The temp fragments above never match %TEMP%, so ask about it directly.
+    return os.name == "nt" and is_ephemeral_project_path(Path(path))
 
 
 def slug(project: str) -> str:

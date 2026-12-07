@@ -11,7 +11,9 @@ input, which only means something on Windows.
 from __future__ import annotations
 
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -170,3 +172,24 @@ def test_fix_history_lookup_matches_git_spelling(project):
 
     assert [f["description"] for f in by_path] == ["fixed helper"]
     assert by_backslash == by_path
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows paths use backslashes")
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"C:\Users\a\proj\.claude\worktrees\fix-1",
+        os.path.join(tempfile.gettempdir(), "scratch", "proj"),
+    ],
+)
+def test_register_all_skips_worktrees_and_temp_folders(path):
+    from mcp_server.register_all import _is_junk
+
+    assert _is_junk(path + "/")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows paths use backslashes")
+def test_register_all_keeps_a_real_windows_project():
+    from mcp_server.register_all import _is_junk
+
+    assert not _is_junk(r"C:\Users\a\Documents\temp-sensor" + "/")

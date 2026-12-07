@@ -41,8 +41,9 @@ Round-3 collapsed those inline fixes into this helper so:
 ``atomic_write_bytes(path, content)``: same, for binary content.
 
 ``file_lock(path, exclusive=True)``: context manager that holds an
-OS-level advisory lock on ``path``. Posix uses ``fcntl.flock``;
-Windows uses a sentinel ``.lock`` file with a 5-second retry. Falls
+OS-level advisory lock for ``path``. Posix uses ``fcntl.flock``;
+Windows uses ``LockFileEx`` (see ``storage.oslock``), which the OS releases
+if the process dies. Falls
 back to the in-process threading.Lock on filesystems that don't
 support either (graceful — preserves the v2.x best-effort contract).
 

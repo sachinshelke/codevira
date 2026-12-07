@@ -7,6 +7,40 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [Unreleased]
+
+**Windows works.** Earlier versions crashed on first run, every Claude Code hook failed, and
+memory could be written to the wrong place or without a lock.
+
+### Fixed (Windows)
+
+- `init`, `setup` and `doctor` no longer crash when output is captured on a cp1252 console.
+- Claude Code hooks run: they are registered without a shell, so spaces in paths are safe.
+  Run `codevira setup` again to replace the old entries.
+- `C:\`, `C:\Windows`, `Program Files` and `C:\Users` are refused as project folders.
+- File locks use the OS lock and are released if a process dies; atomic saves retry while
+  another program holds the file.
+- Stored paths use `/`, so decisions, the code graph and fix history match across tools.
+- Every text file and pipe is read and written as UTF-8; files an older run saved in the ANSI
+  code page are still read.
+- The shared daemon starts, stops and restarts, including from virtualenv, pipx and uv installs.
+- Duplicate-project cleanup no longer prefers the internal storage entry over the real project.
+- `register-all` skips git worktrees and temporary folders.
+- Shell scripts are checked out with LF line endings.
+
+### Added
+
+- `codevira daemon install` creates a Task Scheduler sign-in task on Windows.
+- Setup finds the Claude Desktop config used by the Microsoft Store build.
+- A Windows job in CI.
+
+### Changed
+
+- Hooks load less on every platform (no `asyncio` or unused YAML support).
+- Fix history lists the newer of two same-instant fixes first.
+
+---
+
 ## [4.3.0] — 2026-11-30
 
 **Upgrade: this release stops codevira losing memory without telling you.**

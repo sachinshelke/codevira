@@ -299,3 +299,67 @@ def test_hooks_install_repairs_registrations_on_windows(home, monkeypatch):
     assert cmd_hooks_install() == 0
     assert sorted(_settings(home)["hooks"]) == sorted(EVENTS)
     assert not list((home / ".claude").glob("hooks/*.sh"))
+
+
+# ── speed: what a hook is allowed to load ───────────────────────────────────
+
+# The server stack plus asyncio (~50 ms on Windows). A hook is a short
+# synchronous process: it needs none of them.
+HEAVY = ["asyncio", "mcp", "pydantic", "starlette", "uvicorn"]
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_hook_does_not_load_the_server_stack(tmp_path, event):
+    # PreToolUse gates every tool call and parses no YAML (~35 ms).
+    unwanted = HEAVY + (["yaml"] if event == "PreToolUse" else [])
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    home.mkdir()
+    (project / ".codevira").mkdir(parents=True)
+    (project / ".codevira" / "config.yaml").write_text(
+        "project:\n  name: p\n", encoding="utf-8"
+    )
+    target = project / "app.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
+    env["CODEVIRA_HOME"] = str(home / ".codevira")
+    env.pop("CODEVIRA_ENGINE", None)
+    payload = {"session_id": "s", "cwd": str(project), "hook_event_name": event}
+    payload.update(prompt="change x", tool_name="Edit")
+    payload["tool_input"] = {
+        "file_path": str(target),
+        "old_string": "x = 1",
+        "new_string": "x = 2",
+    }
+    code = (
+        "import sys\n"
+        "from mcp_server import hook_runner\n"
+        f"hook_runner.run({event!r})\n"
+        f"print('LOADED', sorted(set({unwanted!r}) & set(sys.modules)), file=sys.stderr)\n"
+    )
+
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=project,
+        env=env,
+        input=json.dumps(payload),
+        capture_output=True,
+        encoding="utf-8",
+        timeout=90,
+    )
+
+    assert "hook failed" not in proc.stderr
+    assert "LOADED []" in proc.stderr, proc.stderr
+
+
+def test_pin_owner_is_still_the_running_task():
+    """The shortcut that avoids importing asyncio must not blind the daemon."""
+    import asyncio
+
+    from mcp_server import paths
+
+    async def check():
+        return paths._current_owner() == id(asyncio.current_task())
+
+    assert asyncio.run(check())
+    assert paths._current_owner() is None

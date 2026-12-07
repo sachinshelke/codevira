@@ -93,11 +93,14 @@ def _current_owner() -> int | None:
     Sync callers (CLI, tests) share the ``None`` owner, which preserves the
     original process-wide pin semantics for them.
     """
+    # No task can be running if nothing has imported asyncio, and importing it
+    # just to ask costs every hook process ~50 ms on Windows.
+    asyncio = sys.modules.get("asyncio")
+    if asyncio is None:
+        return None
     try:
-        import asyncio
-
         task = asyncio.current_task()
-    except (RuntimeError, ImportError):
+    except RuntimeError:
         return None
     return id(task) if task is not None else None
 

@@ -54,7 +54,6 @@ import os
 import re
 from typing import Any
 
-import yaml
 
 from mcp_server.engine.events import EventType, HookEvent
 from mcp_server.engine.policy import Policy, PolicyVerdict
@@ -135,6 +134,8 @@ class RelevanceInject(Policy):
         # Fall back to .codevira/config.yaml
         if not mode_raw or not max_decisions_raw or not max_tokens_raw:
             try:
+                import yaml  # only here: edit hooks never parse YAML
+
                 from mcp_server.storage import paths
 
                 cfg_path = paths.config_path(project_root)

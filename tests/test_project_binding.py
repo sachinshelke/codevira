@@ -43,14 +43,26 @@ class TestRootUriToPath:
     # path STRING so the cases are meaningful on any host OS.
     def test_windows_drive_letter(self) -> None:
         # urlparse leaves '/C:/...'; the spurious leading slash must go.
-        assert str(root_uri_to_path("file:///C:/Users/x/proj")) == "C:/Users/x/proj"
+        path = root_uri_to_path("file:///C:/Users/x/proj")
+        assert path.as_posix() == "C:/Users/x/proj"
 
     def test_windows_drive_letter_with_encoded_space(self) -> None:
-        assert str(root_uri_to_path("file:///C:/My%20Code/app")) == "C:/My Code/app"
+        path = root_uri_to_path("file:///C:/My%20Code/app")
+        assert path.as_posix() == "C:/My Code/app"
+
+    def test_percent_encoded_drive_colon(self) -> None:
+        # What VS Code-family clients send on Windows.
+        path = root_uri_to_path("file:///c%3A/Users/x/proj")
+        assert path.as_posix() == "c:/Users/x/proj"
+
+    def test_two_slash_drive_path_is_not_a_unc_host(self) -> None:
+        path = root_uri_to_path("file://C:/Users/x/proj")
+        assert path.as_posix() == "C:/Users/x/proj"
 
     def test_unc_path_keeps_host(self) -> None:
         # The authority (host) must NOT be dropped, or we mis-bind.
-        assert str(root_uri_to_path("file://host/share/proj")) == "//host/share/proj"
+        path = root_uri_to_path("file://host/share/proj")
+        assert path.as_posix() == "//host/share/proj"
 
     def test_localhost_authority_is_local(self) -> None:
         assert root_uri_to_path("file://localhost/Users/x/proj") == Path(

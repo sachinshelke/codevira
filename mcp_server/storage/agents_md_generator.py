@@ -43,6 +43,7 @@ from typing import Any
 
 from mcp_server.paths import mkdir_in_project
 from mcp_server.storage import jsonl_store, paths
+from mcp_server.storage.atomic import read_text_tolerant
 
 logger = logging.getLogger(__name__)
 
@@ -222,7 +223,7 @@ def _project_name() -> str | None:
 
         cfg_path = paths.config_path()
         if cfg_path.is_file():
-            cfg = yaml.safe_load(cfg_path.read_text()) or {}
+            cfg = yaml.safe_load(read_text_tolerant(cfg_path)) or {}
             name = cfg.get("project_name")
             if name:
                 return str(name)
@@ -243,7 +244,7 @@ def _project_name() -> str | None:
             except ModuleNotFoundError:  # Python 3.10 — stdlib tomllib absent
                 import tomli as tomllib  # type: ignore[no-redef]
 
-            data = tomllib.loads(py.read_text())
+            data = tomllib.loads(read_text_tolerant(py))
             name = data.get("project", {}).get("name")
             if name:
                 return str(name)
@@ -255,7 +256,7 @@ def _project_name() -> str | None:
         if pkg.is_file():
             import json
 
-            data = json.loads(pkg.read_text())
+            data = json.loads(read_text_tolerant(pkg))
             name = data.get("name")
             if name:
                 return str(name)
@@ -342,7 +343,7 @@ def _managed_targets() -> list[tuple[str, str]]:
         if cfg_path.is_file():
             import yaml
 
-            cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+            cfg = yaml.safe_load(read_text_tolerant(cfg_path)) or {}
             mf = cfg.get("managed_files")
             if isinstance(mf, list) and mf:
                 relpaths = tuple(str(x).strip() for x in mf if str(x).strip())

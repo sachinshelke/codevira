@@ -304,6 +304,8 @@ class TestLaunchdStatus:
             ["launchctl", "list", _PLIST_LABEL],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         )
 

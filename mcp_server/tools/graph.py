@@ -100,7 +100,7 @@ def _get_index_timestamp() -> float | None:
     lif = _last_indexed_file()
     if lif.exists():
         try:
-            return float(lif.read_text().strip())
+            return float(lif.read_text(encoding="utf-8").strip())
         except ValueError:
             return None
     return None

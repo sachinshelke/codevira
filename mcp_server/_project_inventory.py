@@ -32,6 +32,7 @@ import os
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
+from mcp_server.storage.atomic import read_text_tolerant
 
 #: The ONLY files a project data dir may hold and still count as pure cache.
 #: Each is rebuilt from the repo (``codevira index`` / the next git scan);
@@ -324,7 +325,7 @@ def _inspect_disk(
     git_remote: str | None = None
     if has_metadata:
         try:
-            meta = json.loads(metadata_path.read_text())
+            meta = json.loads(read_text_tolerant(metadata_path))
             canonical_path = meta.get("original_path")
             git_remote = meta.get("git_remote")
         except Exception:

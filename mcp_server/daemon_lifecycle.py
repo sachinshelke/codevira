@@ -107,6 +107,8 @@ def _is_daemon_process(pid: int) -> bool:
             ["ps", "-p", str(pid), "-o", "command="],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         ).stdout
     except (OSError, subprocess.SubprocessError):

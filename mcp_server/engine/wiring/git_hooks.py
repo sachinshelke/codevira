@@ -84,7 +84,13 @@ _DEFAULT_MODE = "block"
 def _run(args: list[str], cwd: Path) -> str:
     try:
         r = subprocess.run(
-            args, cwd=str(cwd), capture_output=True, text=True, timeout=10
+            args,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
         )
         return r.stdout if r.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):

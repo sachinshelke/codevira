@@ -16,6 +16,7 @@ from mcp_server.paths import cache_dir_for_data_dir, get_data_dir, get_project_r
 from mcp_server.storage import oslock
 from indexer.exclusions import is_excluded_path, walk_project
 from indexer.sqlite_graph import SQLiteGraph
+from mcp_server.storage.atomic import read_text_tolerant
 
 logger = logging.getLogger(__name__)
 
@@ -167,8 +168,7 @@ def _load_config() -> dict:
         try:
             import yaml
 
-            with open(config_path) as f:
-                raw = yaml.safe_load(f) or {}
+            raw = yaml.safe_load(read_text_tolerant(config_path)) or {}
             # config.yaml nests settings under 'project' key
             return raw.get("project", raw)
         except Exception:

@@ -650,6 +650,8 @@ class TestGetGitRemoteUrl:
             ["git", "-C", str(tmp_path), "remote", "get-url", "origin"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=3,
         )
 

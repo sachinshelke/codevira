@@ -30,6 +30,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
+from mcp_server.storage.atomic import read_text_tolerant
 
 
 def _set_project_dir_early(args: list[str]) -> Path | None:
@@ -185,7 +186,7 @@ def cmd_init() -> None:
             entry = ".codevira/"
             needs_add = True
             if gitignore.exists():
-                content = gitignore.read_text()
+                content = read_text_tolerant(gitignore)
                 if ".codevira" in content:
                     needs_add = False
             if needs_add:
@@ -194,9 +195,9 @@ def cmd_init() -> None:
                     end="",
                     flush=True,
                 )
-                with open(gitignore, "a") as f:
+                with open(gitignore, "a", encoding="utf-8") as f:
                     if gitignore.exists() and gitignore.stat().st_size > 0:
-                        existing = gitignore.read_text()
+                        existing = read_text_tolerant(gitignore)
                         if not existing.endswith("\n"):
                             f.write("\n")
                     f.write(f"\n# Codevira — auto-generated, do not commit\n{entry}\n")
@@ -251,8 +252,7 @@ def cmd_init() -> None:
     if pkg_config_example.exists():
         shutil.copy(pkg_config_example, config_path)
         # Merge project section on top
-        with open(config_path) as f:
-            base = yaml.safe_load(f) or {}
+        base = yaml.safe_load(read_text_tolerant(config_path)) or {}
         base.update(config)
         atomic_write_text(
             config_path,
@@ -354,7 +354,7 @@ def cmd_init() -> None:
 
             # Backup existing hook if it exists and is not ours
             if hook_path.exists():
-                existing = hook_path.read_text()
+                existing = read_text_tolerant(hook_path)
                 if "codevira" not in existing.lower():
                     hook_path.rename(hook_path.with_suffix(".bak"))
 
@@ -3027,7 +3027,7 @@ def cmd_clean(
                 try:
                     import json
 
-                    meta = json.loads(meta_file.read_text())
+                    meta = json.loads(read_text_tolerant(meta_file))
                     project_path = Path(meta.get("original_path", ""))
                     if project_path.exists():
                         _collect_project_cleanup(project_path, actions)
@@ -3116,7 +3116,7 @@ def _collect_project_cleanup(project_path: Path, actions: list) -> None:
     hook = project_path / ".git" / "hooks" / "post-commit"
     if hook.exists():
         try:
-            content = hook.read_text()
+            content = read_text_tolerant(hook)
             if "codevira" in content.lower() or "Codevira" in content:
                 print(f"    • {name}/.git/hooks/post-commit")
                 # Check if hook has backup
@@ -3301,7 +3301,7 @@ def _cmd_clean_orphans(dry_run: bool = False, yes: bool = False) -> None:
     if projects_dir.exists():
         for meta_file in sorted(projects_dir.glob("*/metadata.json")):
             try:
-                meta = json.loads(meta_file.read_text())
+                meta = json.loads(read_text_tolerant(meta_file))
                 original_path = meta.get("original_path", "")
                 if not original_path:
                     continue
@@ -3499,7 +3499,7 @@ def _cmd_clean_legacy_only(dry_run: bool = False, yes: bool = False) -> None:
     if projects_dir.exists():
         for meta_file in projects_dir.glob("*/metadata.json"):
             try:
-                meta = json.loads(meta_file.read_text())
+                meta = json.loads(read_text_tolerant(meta_file))
                 project_path = Path(meta.get("original_path", ""))
                 if project_path.exists():
                     backup = project_path / ".codevira.migrated"

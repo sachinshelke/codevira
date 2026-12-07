@@ -79,6 +79,22 @@ logger = logging.getLogger(__name__)
 # =====================================================================
 
 
+def read_text_tolerant(path: Path) -> str:
+    """Text of a file a person may have saved with any editor.
+
+    UTF-8 (with or without a BOM) first. Otherwise the machine's ANSI code
+    page, which is what Notepad and older codevira versions wrote on Windows.
+    Line endings come back as ``\n``, as from ``Path.read_text``.
+    """
+    data = Path(path).read_bytes()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        ansi = "mbcs" if sys.platform == "win32" else "cp1252"
+        text = data.decode(ansi, errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def atomic_write_text(
     path: Path,
     content: str,

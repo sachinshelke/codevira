@@ -21,6 +21,7 @@ import json
 import logging
 import subprocess
 from pathlib import Path
+from mcp_server.storage.atomic import read_text_tolerant
 
 logger = logging.getLogger(__name__)
 
@@ -202,7 +203,7 @@ def install_merge_driver(project_root: Path) -> dict:
         ".codevira/decisions.jsonl merge=codevira-jsonl",
         "AGENTS.md merge=codevira-agents",
     ]
-    existing = ga.read_text() if ga.exists() else ""
+    existing = read_text_tolerant(ga) if ga.exists() else ""
     missing = [e for e in entries if e not in existing.splitlines()]
     if missing:
         with open(ga, "a", encoding="utf-8") as f:
@@ -222,6 +223,8 @@ def install_merge_driver(project_root: Path) -> dict:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
     except (FileNotFoundError, OSError):
         pass
@@ -239,6 +242,8 @@ def install_merge_driver(project_root: Path) -> dict:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         r2 = subprocess.run(
             [
@@ -252,6 +257,8 @@ def install_merge_driver(project_root: Path) -> dict:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         r3 = subprocess.run(
             [
@@ -265,6 +272,8 @@ def install_merge_driver(project_root: Path) -> dict:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         r4 = subprocess.run(
             [
@@ -278,6 +287,8 @@ def install_merge_driver(project_root: Path) -> dict:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         # Honest: only 'configured' when git actually accepted every write.
         result["configured"] = all(r.returncode == 0 for r in (r1, r2, r3, r4))
@@ -301,7 +312,7 @@ def merge_driver_gap(project_root: Path) -> str | None:
     """
     ga = project_root / ".gitattributes"
     try:
-        if not ga.is_file() or "merge=codevira-jsonl" not in ga.read_text():
+        if not ga.is_file() or "merge=codevira-jsonl" not in read_text_tolerant(ga):
             return None
         r = subprocess.run(
             [
@@ -314,6 +325,8 @@ def merge_driver_gap(project_root: Path) -> str | None:
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
     except (FileNotFoundError, OSError):

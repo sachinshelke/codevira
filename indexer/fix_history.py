@@ -606,6 +606,8 @@ def scan_git_log(
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
             check=False,
         )
@@ -724,6 +726,8 @@ def _current_head(project_root: Path) -> str | None:
             ["git", "-C", str(project_root), "rev-parse", "HEAD"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
             check=False,
         )

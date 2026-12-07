@@ -52,7 +52,14 @@ class ServiceError(RuntimeError):
 
 
 def default_runner(argv: list[str]) -> "subprocess.CompletedProcess[str]":
-    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+    return subprocess.run(
+        argv,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
 
 
 def default_plist_path() -> Path:

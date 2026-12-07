@@ -521,6 +521,8 @@ def check_claude_mcp_visibility() -> CheckResult:
             [claude, "mcp", "list"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
             check=False,
         )

@@ -59,6 +59,7 @@ import yaml
 from mcp_server.engine.events import EventType, HookEvent
 from mcp_server.engine.policy import Policy, PolicyVerdict
 from mcp_server.engine.signals import SignalContext
+from mcp_server.storage.atomic import read_text_tolerant
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +139,7 @@ class RelevanceInject(Policy):
 
                 cfg_path = paths.config_path(project_root)
                 if cfg_path.is_file():
-                    cfg = yaml.safe_load(cfg_path.read_text()) or {}
+                    cfg = yaml.safe_load(read_text_tolerant(cfg_path)) or {}
                     if not mode_raw and "inject_mode" in cfg:
                         mode_raw = str(cfg["inject_mode"]).strip().lower()
                     if not max_decisions_raw and "inject_max_decisions" in cfg:

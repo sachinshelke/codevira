@@ -20,6 +20,7 @@ import shutil
 from pathlib import Path
 
 from mcp_server import claude_hook_entries
+from mcp_server.storage.atomic import read_text_tolerant
 
 # All five hook events codevira installs. Kept in sync with
 # mcp_server/data/hooks/codevira-*.sh templates.
@@ -92,7 +93,7 @@ def cmd_hooks_list() -> int:
     registered: set[str] = set()
     if settings_path.is_file():
         try:
-            data = json.loads(settings_path.read_text())
+            data = json.loads(read_text_tolerant(settings_path))
             hooks_block = data.get("hooks") or {}
             for event_list in hooks_block.values():
                 for entry in event_list or []:

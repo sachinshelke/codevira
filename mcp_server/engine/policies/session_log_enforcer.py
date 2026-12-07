@@ -368,6 +368,8 @@ def _count_commits_since(project_root: Path, started_at: float) -> int:
             cwd=str(project_root),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         )
     except (OSError, subprocess.SubprocessError):

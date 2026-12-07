@@ -18,6 +18,7 @@ import logging
 from typing import Any
 
 from mcp_server.storage import paths
+from mcp_server.storage.atomic import read_text_tolerant
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ def _load_config() -> dict[str, Any]:
     try:
         import yaml
 
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml.safe_load(read_text_tolerant(path))
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "config.load: failed to parse %s; falling back to defaults: %s",

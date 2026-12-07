@@ -427,6 +427,8 @@ def _get_git_remote_url(project_root: Path) -> str | None:
             ["git", "-C", str(project_root), "remote", "get-url", "origin"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=3,
         )
         if result.returncode == 0:
@@ -465,6 +467,8 @@ def git_tracked_memory_files(project_root: Path) -> list[str]:
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
@@ -490,6 +494,8 @@ def untrack_git_memory_files(project_root: Path) -> list[str]:
             ["git", "-C", str(project_root), "rm", "--cached", "--quiet", *tracked],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
@@ -525,10 +531,13 @@ def _find_project_by_git_remote(remote_url: str | None) -> Path | None:
     #      and between machines.
     # We now require a real store (config.yaml present) and sort by path so the
     # result is stable.
+    # Imported here: storage.atomic imports this module.
+    from mcp_server.storage.atomic import read_text_tolerant
+
     matches: list[Path] = []
     for meta_file in sorted(projects_dir.glob("*/metadata.json")):
         try:
-            meta = json.loads(meta_file.read_text())
+            meta = json.loads(read_text_tolerant(meta_file))
         except (json.JSONDecodeError, OSError):
             continue
         stored = meta.get("git_remote")

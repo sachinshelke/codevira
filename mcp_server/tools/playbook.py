@@ -24,6 +24,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from mcp_server.paths import get_package_data_dir
+from mcp_server.storage.atomic import read_text_tolerant
 
 
 def _rules_dir() -> Path:
@@ -52,7 +53,7 @@ def _detect_project_language() -> str | None:
         cfg_path = get_data_dir() / "config.yaml"
         if not cfg_path.is_file():
             return None
-        cfg = yaml.safe_load(cfg_path.read_text()) or {}
+        cfg = yaml.safe_load(read_text_tolerant(cfg_path)) or {}
         proj = cfg.get("project", cfg)
         lang = proj.get("language")
         return lang.lower() if isinstance(lang, str) else None
@@ -143,7 +144,7 @@ def get_playbook(task_type: str) -> dict:
                     {
                         "file": md.name,
                         "source": "project_override",
-                        "content": md.read_text().strip(),
+                        "content": read_text_tolerant(md).strip(),
                     }
                 )
             sources.append(f"project_override({task_dir})")
@@ -174,7 +175,7 @@ def get_playbook(task_type: str) -> dict:
                         {
                             "file": suffixed,
                             "source": "bundled_default_per_language",
-                            "content": suffixed_path.read_text().strip(),
+                            "content": read_text_tolerant(suffixed_path).strip(),
                         }
                     )
                     seen_filenames.add(filename)  # mark Python default as covered
@@ -186,7 +187,7 @@ def get_playbook(task_type: str) -> dict:
                         {
                             "file": f"{stem}-generic.{ext}",
                             "source": "bundled_default_generic",
-                            "content": generic_path.read_text().strip(),
+                            "content": read_text_tolerant(generic_path).strip(),
                         }
                     )
                     seen_filenames.add(filename)
@@ -204,7 +205,7 @@ def get_playbook(task_type: str) -> dict:
                 {
                     "file": filename,
                     "source": "bundled_default",
-                    "content": path.read_text().strip(),
+                    "content": read_text_tolerant(path).strip(),
                 }
             )
             seen_filenames.add(filename)

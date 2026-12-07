@@ -29,6 +29,7 @@ from indexer.treesitter_parser import (
     parse_file as ts_parse_file,
     EXTENSION_MAP as TS_EXTENSION_MAP,
 )
+from mcp_server.storage.atomic import read_text_tolerant
 
 
 def _load_config() -> dict:
@@ -39,8 +40,7 @@ def _load_config() -> dict:
         try:
             import yaml
 
-            with open(config_path) as f:
-                return yaml.safe_load(f) or {}
+            return yaml.safe_load(read_text_tolerant(config_path)) or {}
         except Exception:
             pass
     return {}

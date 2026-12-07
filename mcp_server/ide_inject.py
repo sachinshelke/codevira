@@ -195,6 +195,8 @@ def _gh_copilot_extension_present() -> bool:
             [gh, "extension", "list"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=2.0,
         )
         return "copilot" in result.stdout.lower()
@@ -1385,6 +1387,8 @@ def _claude_cli_add_codevira(
             [cli, "mcp", "remove", "codevira", "-s", "user"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
         )
         # Now add fresh.
@@ -1392,6 +1396,8 @@ def _claude_cli_add_codevira(
             cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
         )
         if result.returncode != 0:

@@ -98,6 +98,8 @@ def install_launchd(
         ["launchctl", "load", str(_PLIST_PATH)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=10,
     )
     if result.returncode != 0:
@@ -144,6 +146,8 @@ def launchd_status() -> dict:
             ["launchctl", "list", _PLIST_LABEL],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         )
         running = result.returncode == 0

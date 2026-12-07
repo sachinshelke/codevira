@@ -71,7 +71,7 @@ class TestBasicGeneration:
         decisions_store.record(decision="Use bcrypt", file_path="auth.py")
         agents_md_path = isolated_project / "AGENTS.md"
         assert agents_md_path.is_file()
-        content = agents_md_path.read_text()
+        content = agents_md_path.read_text(encoding="utf-8")
         assert "<!-- codevira:begin" in content
         assert "<!-- codevira:end -->" in content
 
@@ -81,7 +81,7 @@ class TestBasicGeneration:
         assert agents_md_path.is_file()
         # Decision count is zero but the block + project name appears.
         assert summary["decisions_in_block"] == 0
-        content = agents_md_path.read_text()
+        content = agents_md_path.read_text(encoding="utf-8")
         assert "agents-md-test" in content
 
     def test_decision_appears_in_block(self, isolated_project: Path):
@@ -91,7 +91,7 @@ class TestBasicGeneration:
             do_not_revert=True,
             tags=["security", "auth"],
         )
-        content = (isolated_project / "AGENTS.md").read_text()
+        content = (isolated_project / "AGENTS.md").read_text(encoding="utf-8")
         assert did in content
         assert "bcrypt" in content
         assert "auth.py" in content
@@ -112,7 +112,7 @@ class TestSizeCap:
                 tags=[f"tag_{i % 5}"],
             )
         agents_md_path = isolated_project / "AGENTS.md"
-        content = agents_md_path.read_text()
+        content = agents_md_path.read_text(encoding="utf-8")
 
         # Extract the codevira block bytes.
         begin = content.find("<!-- codevira:begin")
@@ -135,7 +135,7 @@ class TestSizeCap:
         assert summary["decisions_dropped"] >= 1, (
             f"100 decisions should overflow 5 KB cap; summary={summary}"
         )
-        content = (isolated_project / "AGENTS.md").read_text()
+        content = (isolated_project / "AGENTS.md").read_text(encoding="utf-8")
         assert agents_md_generator._OVERFLOW_NOTE in content
 
     def test_locked_decisions_always_rendered(self, isolated_project: Path):
@@ -156,7 +156,7 @@ class TestSizeCap:
                 file_path=f"u_{i}.py",
             )
 
-        content = (isolated_project / "AGENTS.md").read_text()
+        content = (isolated_project / "AGENTS.md").read_text(encoding="utf-8")
         for lid in locked_ids:
             assert lid in content, (
                 f"locked decision {lid} should be in AGENTS.md even after "
@@ -196,7 +196,7 @@ class TestMarkerPreservation:
         decisions_store.record(decision="Use bcrypt", file_path="auth.py")
 
         # After regen, the user content must be preserved verbatim.
-        content = agents_md.read_text()
+        content = agents_md.read_text(encoding="utf-8")
         assert user_content_before in content
         assert user_content_after in content
         assert "OLD CODEVIRA BLOCK" not in content
@@ -216,7 +216,7 @@ class TestMarkerPreservation:
         )
 
         decisions_store.record(decision="Use bcrypt", file_path="auth.py")
-        content = agents_md.read_text()
+        content = agents_md.read_text(encoding="utf-8")
         # User's existing content STILL present.
         assert "All endpoints use bearer auth" in content
         # And the codevira block is also present (prepended).
@@ -230,17 +230,17 @@ class TestDeterminism:
         decisions_store.record(decision="X", file_path="a.py", do_not_revert=True)
         decisions_store.record(decision="Y", file_path="b.py")
 
-        content_1 = (isolated_project / "AGENTS.md").read_text()
+        content_1 = (isolated_project / "AGENTS.md").read_text(encoding="utf-8")
 
         # Regenerate without changing decisions.
         agents_md_generator.regenerate()
-        content_2 = (isolated_project / "AGENTS.md").read_text()
+        content_2 = (isolated_project / "AGENTS.md").read_text(encoding="utf-8")
 
         assert content_1 == content_2, "AGENTS.md not deterministic across runs"
 
     def test_no_timestamps_in_block(self, isolated_project: Path):
         decisions_store.record(decision="X", file_path="a.py")
-        content = (isolated_project / "AGENTS.md").read_text()
+        content = (isolated_project / "AGENTS.md").read_text(encoding="utf-8")
         import re
 
         # ISO 8601 patterns: YYYY-MM-DD or YYYY-MM-DDTHH:MM
@@ -272,7 +272,7 @@ class TestSyncIntegration:
 
         # After: AGENTS.md exists with the decision.
         assert agents_md.is_file()
-        content = agents_md.read_text()
+        content = agents_md.read_text(encoding="utf-8")
         assert "bcrypt" in content
 
     def test_record_many_triggers_single_regen(self, isolated_project: Path):
@@ -287,7 +287,7 @@ class TestSyncIntegration:
             ]
         )
 
-        content = agents_md.read_text()
+        content = agents_md.read_text(encoding="utf-8")
         assert "**D000001**" in content
         assert "**D000003**" in content
 
@@ -295,7 +295,7 @@ class TestSyncIntegration:
         did = decisions_store.record(decision="X", file_path="a.py")
 
         # Verify it shows up unlocked at first.
-        content = (isolated_project / "AGENTS.md").read_text()
+        content = (isolated_project / "AGENTS.md").read_text(encoding="utf-8")
         assert "Active conventions" in content
 
         # Mark it protected.
@@ -303,7 +303,7 @@ class TestSyncIntegration:
         assert res["success"]
 
         # After regen, it should appear under Locked.
-        content = (isolated_project / "AGENTS.md").read_text()
+        content = (isolated_project / "AGENTS.md").read_text(encoding="utf-8")
         # The decision id should be in the Locked section.
         locked_section = content[content.find("Locked") :]
         assert did in locked_section
@@ -377,7 +377,7 @@ class TestNoChurnOnRecord:
 
     def test_overflow_note_has_no_volatile_count(self, isolated_project: Path):
         self._fill_past_cap()
-        content = (isolated_project / "AGENTS.md").read_text()
+        content = (isolated_project / "AGENTS.md").read_text(encoding="utf-8")
         import re
 
         assert not re.search(r"\+\d+ more decision", content), (

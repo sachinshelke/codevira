@@ -102,6 +102,10 @@ def test_a_word_that_looks_like_an_id_is_still_a_decision(project: Path) -> None
     assert len(res["decision_ids"]) == 1 and "warnings" not in res
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Windows refuses to delete a process's current directory",
+)
 def test_atomic_writes_outside_a_project_survive_a_deleted_cwd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

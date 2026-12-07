@@ -11,6 +11,7 @@ Pins:
 
 from __future__ import annotations
 
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 import sys
@@ -53,7 +54,8 @@ class TestAtomicWriteText:
         target = tmp_path / "secret.txt"
         atomic.atomic_write_text(target, "shh", mode=0o600)
         st_mode = target.stat().st_mode & 0o777
-        assert st_mode == 0o600
+        if os.name != "nt":  # Windows has no POSIX mode bits
+            assert st_mode == 0o600
 
     def test_no_lingering_tmp_files_on_success(self, tmp_path: Path) -> None:
         target = tmp_path / "out.txt"

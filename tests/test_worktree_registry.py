@@ -34,6 +34,7 @@ import mcp_server.paths as paths
 from mcp_server import _project_inventory as inv
 from mcp_server import worktree_registry as wr
 from mcp_server.paths import _sanitize_path_key as key_of
+from tests._symlinks import symlink_or_skip
 
 DAY = 86400
 
@@ -335,7 +336,7 @@ class TestGarbageCollection:
         outside = tmp_path / "outside"
         outside.mkdir()
         (outside / "precious.txt").write_text("keep")
-        (root / "evil").symlink_to(outside, target_is_directory=True)
+        symlink_or_skip(root / "evil", outside)
 
         res = wr.gc_worktree_caches(repo, force=True)
         assert (outside / "precious.txt").read_text() == "keep"

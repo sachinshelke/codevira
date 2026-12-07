@@ -223,7 +223,7 @@ class TestDiscoveryWalkers:
         from mcp_server.gitignore import discover_source_files
 
         root = _make_project(tmp_path / "p")
-        found = {str(p.relative_to(root)) for p in discover_source_files(root)}
+        found = {p.relative_to(root).as_posix() for p in discover_source_files(root)}
         assert found == EXPECTED
 
     def test_nested_checkout_gitignore_is_not_merged(self, tmp_path):
@@ -235,9 +235,9 @@ class TestDiscoveryWalkers:
         (root / ".claude" / "worktrees" / "agent-1" / ".gitignore").write_text("src\n")
         spec = load_gitignore_spec(root)
         assert spec is None  # nothing from the nested trees leaked in
-        assert {str(p.relative_to(root)) for p in discover_source_files(root)} == (
-            EXPECTED
-        )
+        assert {
+            p.relative_to(root).as_posix() for p in discover_source_files(root)
+        } == (EXPECTED)
 
     def test_scan_dominant_language_ignores_worktree_copies(self, tmp_path):
         from mcp_server.detect import _scan_dominant_language

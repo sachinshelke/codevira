@@ -43,6 +43,7 @@ from mcp_server.paths import (
     get_project_root,
     set_project_dir,
 )
+from tests._symlinks import symlink_or_skip
 
 
 # ---------------------------------------------------------------------------
@@ -849,7 +850,7 @@ class TestPathsChaos:
         (real_project / ".git").mkdir()
 
         link = tmp_path / "link-project"
-        link.symlink_to(real_project)
+        symlink_or_skip(link, real_project)
 
         _set_project_root(monkeypatch, link)
         root = get_project_root()
@@ -1042,7 +1043,7 @@ class TestIsInvalidProjectRoot:
         fake_home = tmp_path / "fake-home"
         fake_home.mkdir()
         link = tmp_path / "home-link"
-        link.symlink_to(fake_home)
+        symlink_or_skip(link, fake_home)
         monkeypatch.setattr("pathlib.Path.home", lambda: fake_home)
         result = is_invalid_project_root(link)
         assert result is not None

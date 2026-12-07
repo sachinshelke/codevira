@@ -86,7 +86,7 @@ class TestTheShippedSuiteIsRunnable:
     def test_ships_the_whole_tree_not_a_subset(self, sdist_names: set[str]) -> None:
         """A count, so a future narrowing of the glob cannot pass quietly."""
         on_disk = {
-            str(p.relative_to(REPO))
+            p.relative_to(REPO).as_posix()
             for p in (REPO / "tests").rglob("*.py")
             if "__pycache__" not in p.parts
         }

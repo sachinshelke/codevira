@@ -235,7 +235,9 @@ def test_the_negation_vocabulary_has_exactly_one_home():
     prevents is invisible at runtime until the two lists drift.
     """
     src = Path(__file__).resolve().parent.parent
-    cc = (src / "mcp_server" / "tools" / "check_conflict.py").read_text()
+    cc = (src / "mcp_server" / "tools" / "check_conflict.py").read_text(
+        encoding="utf-8"
+    )
 
     assert "negation_disagrees" in cc, "check_conflict stopped using the shared rule"
     assert '"never"' not in cc and "'never'" not in cc, (
@@ -246,7 +248,7 @@ def test_the_negation_vocabulary_has_exactly_one_home():
     owners = [
         p
         for p in (src / "mcp_server").rglob("*.py")
-        if "_NEGATIONS = " in p.read_text()
+        if "_NEGATIONS = " in p.read_text(encoding="utf-8")
     ]
     assert len(owners) == 1, (
         f"negation vocabulary defined in {len(owners)} places: {owners}"

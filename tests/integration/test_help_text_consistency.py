@@ -194,7 +194,7 @@ class TestHelpTextConsistency:
         import mcp_server
 
         repo_root = Path(__file__).resolve().parents[2]
-        text = (repo_root / "CHANGELOG.md").read_text()
+        text = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
         version = mcp_server.__version__
         # Accept either "## [<version>]" or "## [Unreleased]" headers.
         if f"## [{version}]" not in text and "## [Unreleased]" not in text:
@@ -224,7 +224,9 @@ class TestDestructiveCommandsAreDocumentedHonestly:
     def _readme(self) -> str:
         from pathlib import Path
 
-        return (Path(__file__).resolve().parents[2] / "README.md").read_text()
+        return (Path(__file__).resolve().parents[2] / "README.md").read_text(
+            encoding="utf-8"
+        )
 
     def test_prune_is_documented(self):
         """The safe operation needs a name users can find."""
@@ -295,7 +297,7 @@ class TestToolCountClaimsMatchReality:
         with the 36 they can see."""
         from pathlib import Path
 
-        text = (Path(__file__).resolve().parents[2] / doc).read_text()
+        text = (Path(__file__).resolve().parents[2] / doc).read_text(encoding="utf-8")
 
         # Anchor on the CLAIM, not on the first "52" in the file — these
         # docs are long and full of unrelated numbers. The claim is a 52

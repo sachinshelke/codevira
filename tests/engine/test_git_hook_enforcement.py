@@ -17,6 +17,7 @@ decision it was protecting.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -191,7 +192,8 @@ class TestInstaller:
         assert git_hooks.install_hook(repo) == 0
         hook = repo / ".git" / "hooks" / "pre-commit"
         assert hook.is_file()
-        assert hook.stat().st_mode & 0o111, "hook must be executable"
+        if os.name != "nt":  # no executable bit; Git for Windows runs it anyway
+            assert hook.stat().st_mode & 0o111, "hook must be executable"
         assert git_hooks._MARKER in hook.read_text()
 
     def test_is_idempotent(self, repo: Path) -> None:

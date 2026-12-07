@@ -273,6 +273,7 @@ class TestCLIReplay:
         env = os.environ.copy()
         env["PYTHONPATH"] = str(repo) + os.pathsep + env.get("PYTHONPATH", "")
         env["HOME"] = str(tmp_path / "fake_home_for_bug8")
+        env["USERPROFILE"] = env["HOME"]  # what Windows reads
         # Ensure HOME exists so it's a real path
         Path(env["HOME"]).mkdir(parents=True, exist_ok=True)
 

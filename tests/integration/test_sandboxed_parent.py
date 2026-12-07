@@ -274,6 +274,15 @@ def _spawn_codevira_mcp(
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONUNBUFFERED": "1",
     }
+    if os.name == "nt":
+        # The Windows minimum. Without SystemRoot, Winsock cannot load, so no
+        # real MCP client strips it; USERPROFILE is what Path.home() reads.
+        system_root = os.environ["SystemRoot"]
+        env.update(
+            SystemRoot=system_root,
+            USERPROFILE=str(home_dir),
+            PATH=os.path.join(system_root, "System32"),
+        )
     # Note: strip_dyld is True by default — we don't propagate DYLD vars.
     # If a user has DYLD set in their shell, it's NOT inherited here.
     if not strip_dyld:
@@ -298,7 +307,7 @@ def _spawn_codevira_mcp(
                 "'simulated: native dep load failure (test_sandboxed_parent)')\n"
             )
         # PYTHONPATH already set; prepend the shim dir.
-        env["PYTHONPATH"] = f"{shim_dir}:{env['PYTHONPATH']}"
+        env["PYTHONPATH"] = f"{shim_dir}{os.pathsep}{env['PYTHONPATH']}"
 
     global _first_spawn_done
     cold_start = allow_cold_start_grace and not _first_spawn_done

@@ -261,8 +261,8 @@ class TestDiscoveryNestedExclusion:
 
         disc = ra.discover_projects(extra_scan_roots=[str(tmp_path / "Projects")])
         assert lh in disc.projects and udap in disc.projects
-        assert any("packages/db" in p for p in disc.nested_excluded)
-        assert not any("packages/db" in p for p in disc.projects)
+        assert any("packages/db" in Path(p).as_posix() for p in disc.nested_excluded)
+        assert not any("packages/db" in Path(p).as_posix() for p in disc.projects)
 
 
 class TestRegisterAllEndToEnd:

@@ -221,6 +221,7 @@ class TestRenameKeepsRoadmap:
             "REAL-NEXT-ACTION"
         )
         renamed = tmp_path / "renamed"
+        monkeypatch.chdir(tmp_path)  # Windows cannot rename the current directory
         project.rename(renamed)
         enter(renamed, monkeypatch)
         got = roadmap.get_roadmap()

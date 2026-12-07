@@ -932,9 +932,9 @@ class TestResolveCommand:
     def test_pipx_venv_found(self, tmp_path, monkeypatch):
         monkeypatch.setattr("shutil.which", lambda name: None)
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        pipx_bin = (
-            tmp_path / ".local" / "pipx" / "venvs" / "codevira" / "bin" / "codevira"
-        )
+        venv = tmp_path / ".local" / "pipx" / "venvs" / "codevira"
+        win = sys.platform == "win32"
+        pipx_bin = venv / ("Scripts/codevira.exe" if win else "bin/codevira")
         pipx_bin.parent.mkdir(parents=True)
         pipx_bin.write_text("#!/bin/bash\n")
         cmd_path, python_exe = _resolve_command()
@@ -1850,7 +1850,7 @@ class TestAntigravity20Paths:
         (home / ".gemini" / "config").mkdir(parents=True)
         (home / ".gemini" / "antigravity").mkdir(parents=True)
         targets = ide_inject._antigravity_write_targets()
-        names = {str(p) for p in targets}
+        names = {p.as_posix() for p in targets}
         assert any("config/mcp_config.json" in n for n in names)
         assert any("antigravity/mcp_config.json" in n for n in names)
 
@@ -1860,7 +1860,7 @@ class TestAntigravity20Paths:
         self._home(tmp_path, monkeypatch)  # no .gemini subdirs created
         targets = ide_inject._antigravity_write_targets()
         assert len(targets) == 1
-        assert str(targets[0]).endswith("antigravity/mcp_config.json")
+        assert targets[0].as_posix().endswith("antigravity/mcp_config.json")
 
     def test_detect_via_shared_config_only(self, tmp_path, monkeypatch):
         home = self._home(tmp_path, monkeypatch)

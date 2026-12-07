@@ -140,6 +140,10 @@ class TestB_AgentsDoctorContract:
 # =====================================================================
 
 
+# A directory no CLI may treat as a project, per platform.
+_SYSTEM_DIR = os.environ["SystemRoot"] if os.name == "nt" else "/etc"
+
+
 class TestC_Bug8ParityAcrossAllCLIs:
     """Every v2.0 CLI that takes --project must run it through
     is_invalid_project_root. If we add a new CLI later, the suite
@@ -151,6 +155,7 @@ class TestC_Bug8ParityAcrossAllCLIs:
         env = os.environ.copy()
         env["PYTHONPATH"] = str(repo) + os.pathsep + env.get("PYTHONPATH", "")
         env["HOME"] = str(tmp_path / "fake_home")
+        env["USERPROFILE"] = env["HOME"]  # what Windows reads
         Path(env["HOME"]).mkdir(parents=True, exist_ok=True)
         return env
 
@@ -160,7 +165,7 @@ class TestC_Bug8ParityAcrossAllCLIs:
     @pytest.mark.parametrize(
         "subcommand_args",
         [
-            ["replay", "--project", "/etc", "--ascii"],
+            ["replay", "--project", _SYSTEM_DIR, "--ascii"],
         ],
     )
     def test_subcommand_rejects_invalid_project(

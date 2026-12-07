@@ -839,9 +839,13 @@ def test_label_and_folder_default_to_the_real_install(monkeypatch):
     monkeypatch.delenv(svc_mod.LABEL_ENV, raising=False)
     monkeypatch.delenv(svc_mod.AGENTS_DIR_ENV, raising=False)
     assert svc_mod.label() == "com.codevira.daemon"
-    assert _REAL_DEFAULT_PLIST_PATH() == (
-        Path.home() / "Library" / "LaunchAgents" / "com.codevira.daemon.plist"
-    )
+    if sys.platform == "win32":  # the scheduled task's definition file
+        expected = paths_mod.get_global_home() / "daemon"
+        assert _REAL_DEFAULT_PLIST_PATH() == expected / "com.codevira.daemon.task.xml"
+    else:
+        assert _REAL_DEFAULT_PLIST_PATH() == (
+            Path.home() / "Library" / "LaunchAgents" / "com.codevira.daemon.plist"
+        )
 
 
 # ── per-request IDE (provenance) ───────────────────────────────────────────

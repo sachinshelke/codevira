@@ -585,8 +585,14 @@ def create_app(
     token: str,
     registry: ProjectRegistry | None = None,
     token_source: Callable[[], str | None] | None = None,
+    on_shutdown: Callable[[], None] | None = None,
 ) -> DaemonGuard:
-    """Build the daemon ASGI app (Host/Origin/Bearer guard around Starlette)."""
+    """Build the daemon ASGI app (Host/Origin/Bearer guard around Starlette).
+
+    ``on_shutdown`` is what an authenticated ``POST /shutdown`` calls. Windows
+    cannot signal a background process to stop, so this is how ``daemon stop``
+    lets it exit by itself and write what it has buffered.
+    """
     from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
     from starlette.applications import Starlette
     from starlette.requests import Request
@@ -623,6 +629,12 @@ def create_app(
             }
         )
 
+    async def shutdown(_req: Request) -> JSONResponse:
+        if on_shutdown is None:
+            return JSONResponse({"error": "shutdown_unavailable"}, status_code=503)
+        on_shutdown()
+        return JSONResponse({"status": "stopping"})
+
     async def _reaper() -> None:
         interval = min(max(registry.idle_s / 4, 0.05), 30.0)
         while True:
@@ -647,6 +659,7 @@ def create_app(
     starlette_app = Starlette(
         routes=[
             Route("/health", endpoint=health, methods=["GET"]),
+            Route("/shutdown", endpoint=shutdown, methods=["POST"]),
             Route(
                 "/mcp",
                 endpoint=_MCPEndpoint(manager),
@@ -869,7 +882,17 @@ def run_daemon(port: int = DEFAULT_PORT) -> int:
         logger.warning("Could not install crash handler: %s", exc)
 
     token = get_or_create_token()
-    app = create_app(port=real_port, token=token, token_source=TokenFileWatcher(token))
+    server: Any = None
+
+    def _on_shutdown() -> None:
+        server.should_exit = True
+
+    app = create_app(
+        port=real_port,
+        token=token,
+        token_source=TokenFileWatcher(token),
+        on_shutdown=_on_shutdown,
+    )
 
     started_at = datetime.now(timezone.utc).isoformat()
     write_info(real_port, started_at)

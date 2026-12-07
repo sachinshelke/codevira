@@ -27,6 +27,10 @@ import tempfile as _tempfile  # noqa: E402
 
 os.environ["CODEVIRA_DAEMON_LABEL"] = f"com.codevira.daemon.pytest-{os.getpid()}"
 os.environ["CODEVIRA_LAUNCH_AGENTS_DIR"] = _tempfile.mkdtemp(prefix="cv-launchagents-")
+# Windows: no test may create or delete a real scheduled task.
+os.environ["CODEVIRA_SCHTASKS"] = os.path.join(
+    os.environ["CODEVIRA_LAUNCH_AGENTS_DIR"], "no-real-schtasks.exe"
+)
 
 # ---------------------------------------------------------------------------
 # Isolate the global home for SUBPROCESSES too.

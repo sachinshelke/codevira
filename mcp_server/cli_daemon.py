@@ -48,14 +48,15 @@ def _print_status(st: dict[str, Any]) -> None:
         )
     else:
         print("codevira daemon: stopped")
+    kind = st.get("agent_kind", "launchd agent")
     if not st["agent_supported"]:
         print("  launchd agent: n/a (macOS only)")
     elif st["agent_installed"]:
         print(
-            f"  launchd agent: installed ({'loaded' if st['agent_loaded'] else 'not loaded'})"
+            f"  {kind}: installed ({'loaded' if st['agent_loaded'] else 'not loaded'})"
         )
     else:
-        print("  launchd agent: not installed (`codevira daemon install`)")
+        print(f"  {kind}: not installed (`codevira daemon install`)")
     print(f"  log: {st['log']}")
 
 
@@ -114,20 +115,22 @@ def cmd_daemon(args) -> int:
             return 0
         if action == "install":
             res = lc.install(port=args.port, timeout=timeout)
-            print(f"launchd agent installed: {res['plist']}")
+            kind = lc.ServiceCtl().kind
+            print(f"{kind} installed: {res['plist']}")
             if res["running"]:
                 print(f"daemon running: pid {res['pid']}, port {res['port']}")
             else:
                 print(
-                    "agent loaded but the daemon is not answering yet; check "
+                    f"{kind} installed but the daemon is not answering yet; check "
                     "`codevira daemon status`."
                 )
             return 0
         if action == "uninstall":
+            kind = lc.ServiceCtl().kind
             if lc.uninstall():
-                print("launchd agent removed (the daemon was stopped with it).")
+                print(f"{kind} removed (the daemon was stopped with it).")
             else:
-                print("launchd agent was not installed; nothing to remove.")
+                print(f"{kind} was not installed; nothing to remove.")
             return 0
         if action == "token":
             print(lc.token())

@@ -13,6 +13,7 @@ import os
 import signal
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 if sys.platform == "win32":
@@ -153,15 +154,26 @@ def python_executable(env: dict[str, str]) -> str:
     In a Windows virtual environment that is the base interpreter, told through
     ``env`` which environment to be (what ``multiprocessing`` does).
     """
-    base = getattr(sys, "_base_executable", None)
-    if (
-        sys.platform != "win32"
-        or not base
-        or os.path.normcase(base) == os.path.normcase(sys.executable)
-    ):
+    if sys.platform != "win32":
         return sys.executable
-    env["__PYVENV_LAUNCHER__"] = sys.executable
-    return base
+    executable = _with_console(sys.executable)
+    base = getattr(sys, "_base_executable", None)
+    if not base or os.path.normcase(_with_console(base)) == os.path.normcase(
+        executable
+    ):
+        return executable
+    env["__PYVENV_LAUNCHER__"] = executable
+    return _with_console(base)
+
+
+def _with_console(path: str) -> str:
+    """``python.exe`` beside a ``pythonw.exe``. A child with no console would
+    flash a window for every program it runs (git, for one)."""
+    given = Path(path)
+    console = given.with_name("python.exe")
+    if given.name.lower() == "pythonw.exe" and console.is_file():
+        return str(console)
+    return path
 
 
 def detached_popen_kwargs() -> dict[str, Any]:

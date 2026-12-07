@@ -964,7 +964,10 @@ def main() -> None:
     for _name, _help in (
         ("start", "Start the daemon in the background (idempotent)"),
         ("restart", "Restart the daemon (also picks up an upgraded codevira)"),
-        ("install", "macOS: install a launchd agent that keeps the daemon running"),
+        (
+            "install",
+            "Start the daemon at login (macOS launchd agent, Windows logon task)",
+        ),
     ):
         _p = daemon_sub.add_parser(_name, help=_help)
         _p.add_argument(
@@ -985,7 +988,7 @@ def main() -> None:
         "status", help="Show whether the daemon runs (exit 0 running, 3 stopped)"
     )
     _p.add_argument("--json", action="store_true", help="Machine-readable output")
-    daemon_sub.add_parser("uninstall", help="macOS: remove the launchd agent")
+    daemon_sub.add_parser("uninstall", help="Stop starting the daemon at login")
     daemon_sub.add_parser("token", help="Print the bearer token (for client setup)")
     _p = daemon_sub.add_parser(
         "rotate-token",

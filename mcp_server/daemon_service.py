@@ -1,5 +1,9 @@
 """
-daemon_service.py — the macOS launchd agent that keeps the shared daemon alive.
+daemon_service.py — starting the shared daemon without being asked.
+
+macOS: a launchd agent that keeps it alive. Windows: a per-user scheduled
+task that runs ``daemon start`` at sign-in (no administrator rights; Task
+Scheduler does not supervise the daemon afterwards).
 
 Label ``com.codevira.daemon`` (distinct from the older ``codevira serve``
 agent in ``launchd.py``, which this never touches). The agent runs
@@ -24,6 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable
+from xml.sax.saxutils import escape
 
 LABEL = "com.codevira.daemon"
 #: Overrides for the launchd label and the LaunchAgents folder. launchd labels
@@ -32,6 +37,8 @@ LABEL = "com.codevira.daemon"
 #: will bootstrap / kickstart / bootout the user's real daemon.
 LABEL_ENV = "CODEVIRA_DAEMON_LABEL"
 AGENTS_DIR_ENV = "CODEVIRA_LAUNCH_AGENTS_DIR"
+#: The Task Scheduler program, overridable for the same reason.
+SCHTASKS_ENV = "CODEVIRA_SCHTASKS"
 THROTTLE_S = 10
 
 
@@ -52,20 +59,89 @@ class ServiceError(RuntimeError):
 
 
 def default_runner(argv: list[str]) -> "subprocess.CompletedProcess[str]":
+    encoding = "utf-8"
+    if argv[0] == "schtasks":
+        argv = [os.environ.get(SCHTASKS_ENV) or "schtasks", *argv[1:]]
+        if sys.platform == "win32":
+            encoding = "oem"  # what Windows console programs print in
     return subprocess.run(
         argv,
         capture_output=True,
         text=True,
-        encoding="utf-8",
+        encoding=encoding,
         errors="replace",
         timeout=30,
     )
 
 
 def default_plist_path() -> Path:
+    """The file that defines the service: its presence means "installed"."""
     override = os.environ.get(AGENTS_DIR_ENV, "").strip()
+    if sys.platform == "win32":
+        from mcp_server.paths import get_global_home
+
+        base = Path(override) if override else get_global_home() / "daemon"
+        return base / f"{label()}.task.xml"
     base = Path(override) if override else Path.home() / "Library" / "LaunchAgents"
     return base / f"{label()}.plist"
+
+
+def _task_user() -> str:
+    name = os.environ.get("USERNAME", "")
+    domain = os.environ.get("USERDOMAIN", "")
+    return f"{domain}\\{name}" if domain else name
+
+
+def task_name() -> str:
+    """Per user: task names are shared by everyone on the machine."""
+    return f"{label()}.{os.environ.get('USERNAME', 'user')}"
+
+
+def build_task_xml(port: int) -> str:
+    """The scheduled task definition. Pure (no I/O) so tests can assert on it."""
+    from mcp_server.paths import get_global_home
+
+    windowless = Path(sys.executable).with_name("pythonw.exe")
+    python = windowless if windowless.is_file() else Path(sys.executable)
+    user = escape(_task_user())
+    command = escape(f'"{python}"')
+    arguments = escape(f"-m mcp_server daemon start --port {port}")
+    folder = escape(str(get_global_home()))
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Starts the codevira shared daemon at sign-in.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{user}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{user}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Hidden>true</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{command}</Command>
+      <Arguments>{arguments}</Arguments>
+      <WorkingDirectory>{folder}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
 
 
 def log_path() -> Path:
@@ -123,7 +199,16 @@ class ServiceCtl:
 
     @property
     def supported(self) -> bool:
+        return self._platform in ("darwin", "win32")
+
+    @property
+    def supervises(self) -> bool:
+        """Whether the service owns the daemon process (launchd does)."""
         return self._platform == "darwin"
+
+    @property
+    def kind(self) -> str:
+        return "logon task" if self._platform == "win32" else "launchd agent"
 
     def _require(self) -> None:
         if not self.supported:
@@ -147,8 +232,12 @@ class ServiceCtl:
     def loaded(self) -> bool:
         if not self.supported:
             return False
+        if self._platform == "win32":
+            argv = ["schtasks", "/Query", "/TN", task_name()]
+        else:
+            argv = ["launchctl", "print", self._target]
         try:
-            return self._run(["launchctl", "print", self._target]).returncode == 0
+            return self._run(argv).returncode == 0
         except (OSError, subprocess.SubprocessError):
             return False
 
@@ -165,6 +254,49 @@ class ServiceCtl:
                 f"{(res.stderr or res.stdout or '').strip()}"
             )
         return res
+
+    def _schtasks(
+        self, *args: str, check: bool = True
+    ) -> "subprocess.CompletedProcess[str]":
+        try:
+            res = self._run(["schtasks", *args])
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ServiceError(f"schtasks {args[0]} could not run: {exc}") from exc
+        if check and res.returncode != 0:
+            raise ServiceError(
+                f"schtasks {args[0]} failed ({res.returncode}): "
+                f"{(res.stderr or res.stdout or '').strip()}"
+            )
+        return res
+
+    def _install_task(self, port: int) -> Path:
+        from mcp_server.storage.atomic import atomic_write_bytes
+
+        self.plist.parent.mkdir(parents=True, exist_ok=True)
+        # schtasks reads the definition as UTF-16.
+        atomic_write_bytes(self.plist, build_task_xml(port).encode("utf-16"))
+        try:
+            self._schtasks("/Create", "/TN", task_name(), "/XML", str(self.plist), "/F")
+        except ServiceError:
+            with contextlib.suppress(OSError):
+                self.plist.unlink()  # nothing was registered
+            raise
+        self._schtasks("/Run", "/TN", task_name())
+        return self.plist
+
+    def _uninstall_task(self) -> bool:
+        was = self.plist.is_file() or self.loaded()
+        if not was:
+            return False
+        res = self._schtasks("/Delete", "/TN", task_name(), "/F", check=False)
+        if res.returncode != 0 and self.loaded():
+            raise ServiceError(
+                f"schtasks /Delete failed ({res.returncode}): "
+                f"{(res.stderr or res.stdout or '').strip()}"
+            )
+        with contextlib.suppress(OSError):
+            self.plist.unlink()
+        return True
 
     def bootstrap(self) -> None:
         self._require()
@@ -185,6 +317,8 @@ class ServiceCtl:
 
         self._require()
         log_path().parent.mkdir(parents=True, exist_ok=True)
+        if self._platform == "win32":
+            return self._install_task(port)
         self.plist.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_bytes(self.plist, plistlib.dumps(build_plist(port)), mode=0o644)
         self.bootout()  # replace a previously loaded definition
@@ -192,8 +326,10 @@ class ServiceCtl:
         return self.plist
 
     def uninstall(self) -> bool:
-        """Unload and delete the plist. False if it was not installed."""
+        """Unload and delete the definition. False if it was not installed."""
         self._require()
+        if self._platform == "win32":
+            return self._uninstall_task()
         was = self.plist.is_file()
         self.bootout()
         with contextlib.suppress(OSError):

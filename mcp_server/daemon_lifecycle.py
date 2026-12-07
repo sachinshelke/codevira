@@ -15,7 +15,8 @@ Safety rules, each tested:
   * A daemon whose version differs from the installed package (an upgrade) is
     restarted by ``start`` / ``ensure_daemon_running``; ``status`` only reports.
   * With the launchd agent installed, launchd owns the process: start/stop go
-    through ``launchctl`` so KeepAlive does not fight us.
+    through ``launchctl`` so KeepAlive does not fight us. The Windows logon
+    task only runs ``daemon start``, so start/stop stay with this module.
 
 ``ensure_daemon_running`` is the one call other code (the stdio connector)
 should use: it returns a small info dict, never prints, and raises
@@ -29,6 +30,7 @@ import json
 import os
 import secrets
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -160,6 +162,7 @@ def status(service: ServiceCtl | None = None) -> dict[str, Any]:
         "running": run is not None,
         "installed_version": installed_version(),
         "agent_supported": svc.supported,
+        "agent_kind": svc.kind,
         "agent_installed": svc.installed(),
         "agent_loaded": svc.loaded() if svc.installed() else False,
         "log": str(log_path()),
@@ -301,7 +304,7 @@ def start(
             f"/health. Run `codevira daemon stop`, then start again."
         )
 
-    if svc.installed():
+    if svc.supervises and svc.installed():
         try:
             if svc.loaded():
                 svc.kickstart()
@@ -340,6 +343,29 @@ def _signal_and_wait(pid: int, timeout: float) -> None:
     raise DaemonError(f"Process {pid} would not exit even when forced.")
 
 
+def _ask_to_shut_down(port: int) -> bool:
+    """Ask the daemon to exit by itself, so buffered records are written."""
+    try:
+        with egress.open_loopback(
+            f"http://127.0.0.1:{port}/shutdown",
+            data=b"",
+            headers={"Authorization": f"Bearer {get_or_create_token()}"},
+            timeout=5,
+        ):
+            return True
+    except egress.LoopbackError:  # an older daemon has no such route
+        return False
+
+
+def _gone_within(pid: int, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while pid_alive(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(_POLL_S)
+    return True
+
+
 def stop(
     timeout: float = DEFAULT_TIMEOUT_S, service: ServiceCtl | None = None
 ) -> dict[str, Any]:
@@ -347,7 +373,7 @@ def stop(
     svc = _service(service)
     result: dict[str, Any] = {"stopped": False, "pid": None, "note": "not running"}
 
-    if svc.installed() and svc.loaded():
+    if svc.supervises and svc.installed() and svc.loaded():
         # launchd would restart a signalled process; unload the agent instead.
         info = read_info()
         svc.bootout()
@@ -386,7 +412,16 @@ def stop(
         )
         return result
 
-    _signal_and_wait(pid, timeout)
+    # Windows has no signal that lets the daemon finish its work, so ask it
+    # first. The token goes only to a port that answered as this daemon.
+    asked = (
+        sys.platform == "win32"
+        and health is not None
+        and health.get("pid") == pid
+        and _ask_to_shut_down(info["port"])
+    )
+    if not (asked and _gone_within(pid, timeout)):
+        _signal_and_wait(pid, timeout)
     with contextlib.suppress(OSError):
         cur = read_info()
         if cur is None or cur.get("pid") == pid:
@@ -400,7 +435,7 @@ def _restart_running(
 ) -> dict[str, Any]:
     old_pid = run["pid"]
     port = run["port"]
-    if svc.installed() and svc.loaded():
+    if svc.supervises and svc.installed() and svc.loaded():
         try:
             svc.kickstart()
         except ServiceError as exc:
@@ -489,9 +524,12 @@ def install(
 def uninstall(service: ServiceCtl | None = None) -> bool:
     svc = _service(service)
     try:
-        return svc.uninstall()
+        removed = svc.uninstall()
     except ServiceError as exc:
         raise DaemonError(str(exc)) from exc
+    if removed and not svc.supervises:
+        stop(service=svc)  # launchd stops it when unloaded; a logon task does not
+    return removed
 
 
 def token() -> str:

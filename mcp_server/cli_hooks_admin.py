@@ -19,6 +19,8 @@ import json
 import shutil
 from pathlib import Path
 
+from mcp_server import claude_hook_entries
+
 # All five hook events codevira installs. Kept in sync with
 # mcp_server/data/hooks/codevira-*.sh templates.
 _HOOK_NAMES: tuple[str, ...] = (
@@ -38,6 +40,40 @@ def _settings_path() -> Path:
     return Path.home() / ".claude" / "settings.json"
 
 
+def _list_exec_form(settings_path: Path) -> int:
+    """Windows rows: one per event, from settings.json (there are no scripts)."""
+    events = {
+        h["args"][-1]
+        for h in claude_hook_entries.codevira_hooks_in(settings_path)
+        if h.get("args")
+    }
+    for name, _script, _matcher in _hook_events():
+        print(f"    {'✓' if name in events else '✗'} registered    {name}")
+    print()
+    if not events:
+        print("  No codevira hooks installed. Run `codevira hooks install`.")
+    elif len(events) < len(_HOOK_NAMES):
+        print("  ⚠  Some events are not registered — run `codevira hooks install`.")
+    return 0
+
+
+def _hook_events() -> tuple:
+    from mcp_server.setup_wizard import _HOOK_EVENTS
+
+    return _HOOK_EVENTS
+
+
+def _register_exec_form() -> int:
+    from mcp_server.setup_wizard import _execute_hook, _plan_hook_steps
+
+    result = _execute_hook(_plan_hook_steps()[-1], dry_run=False)
+    if not result.succeeded:
+        print(f"  ✗ {_settings_path()}: {result.error}")
+        return 1
+    print(f"  ✓ hook registrations {result.action} in {_settings_path()}")
+    return 0
+
+
 def cmd_hooks_list() -> int:
     """Print one row per installed codevira-* hook script.
 
@@ -49,6 +85,9 @@ def cmd_hooks_list() -> int:
 
     hooks_dir = _hook_dir()
     settings_path = _settings_path()
+
+    if claude_hook_entries.uses_exec_form():
+        return _list_exec_form(settings_path)
 
     registered: set[str] = set()
     if settings_path.is_file():
@@ -102,7 +141,11 @@ def cmd_hooks_install() -> int:
     Does NOT modify ``~/.claude/settings.json`` — settings.json
     registration is owned by the setup wizard. This command only refreshes
     the script files at ``~/.claude/hooks/codevira-*.sh``.
+    On Windows there are no script files, so this re-registers the
+    settings.json entries instead (that is what goes stale there).
     """
+    if claude_hook_entries.uses_exec_form():
+        return _register_exec_form()
     hooks_dir = _hook_dir()
     bundled_dir = Path(__file__).resolve().parent / "data" / "hooks"
 
@@ -175,23 +218,7 @@ def cmd_hooks_uninstall(*, dry_run: bool = False, yes: bool = False) -> int:
     for t in existing:
         print(f"    • {t}")
 
-    settings_will_change = False
-    if settings_path.is_file():
-        try:
-            data = json.loads(settings_path.read_text())
-            hooks_block = data.get("hooks") or {}
-            for entries in hooks_block.values():
-                for entry in entries or []:
-                    if any(
-                        "codevira-" in h.get("command", "")
-                        for h in entry.get("hooks", []) or []
-                    ):
-                        settings_will_change = True
-                        break
-                if settings_will_change:
-                    break
-        except Exception:
-            pass
+    settings_will_change = bool(claude_hook_entries.codevira_hooks_in(settings_path))
     if settings_will_change:
         print(f"    • drop codevira entries from {settings_path}")
 
@@ -219,27 +246,8 @@ def cmd_hooks_uninstall(*, dry_run: bool = False, yes: bool = False) -> int:
 
     if settings_path.is_file() and settings_will_change:
         try:
-            data = json.loads(settings_path.read_text())
-            hooks_block = data.get("hooks") or {}
-            new_hooks: dict = {}
-            for event, entries in hooks_block.items():
-                kept_entries = []
-                for entry in entries or []:
-                    kept_inner = [
-                        h
-                        for h in (entry.get("hooks") or [])
-                        if "codevira-" not in h.get("command", "")
-                    ]
-                    if kept_inner:
-                        new_entry = dict(entry)
-                        new_entry["hooks"] = kept_inner
-                        kept_entries.append(new_entry)
-                if kept_entries:
-                    new_hooks[event] = kept_entries
-            if new_hooks:
-                data["hooks"] = new_hooks
-            elif "hooks" in data:
-                del data["hooks"]
+            data = json.loads(settings_path.read_text(encoding="utf-8"))
+            claude_hook_entries.strip_codevira_hooks(data)
             # v3.0.0 round-3: shared atomic-write helper (was a fixed
             # ``.json.tmp`` suffix — race shape if two unregister
             # commands ran concurrently).

@@ -699,6 +699,12 @@ def main() -> None:
 
     ensure_utf8_streams()
 
+    # Claude Code runs this on every edit: skip building the whole parser.
+    if sys.argv[1:3] == ["engine", "hook"] and len(sys.argv) == 4:
+        from mcp_server.hook_runner import run as run_hook
+
+        sys.exit(run_hook(sys.argv[3]))
+
     # Pre-parse --project-dir before argparse so we can initialize paths early.
     raw_args = sys.argv[1:]
     project_dir = _set_project_dir_early(raw_args)
@@ -1899,6 +1905,16 @@ def main() -> None:
         help="Install the codevira pre-commit hook into this repo "
         "(.git/hooks/pre-commit). Preserves any existing hook.",
     )
+    hook_parser = engine_sub.add_parser(
+        "hook",
+        help="Run a Claude Code hook directly, with the bash wrapper's "
+        "fail-open rules (what Windows registers)",
+    )
+    hook_parser.add_argument(
+        "event_type",
+        help="Claude Code event name (PreToolUse, PostToolUse, SessionStart, "
+        "UserPromptSubmit, Stop)",
+    )
     handle_parser = engine_sub.add_parser(
         "handle",
         help="Process a Claude Code lifecycle hook event from stdin",
@@ -2372,26 +2388,19 @@ def main() -> None:
             from mcp_server.engine.wiring.git_hooks import install_hook
 
             sys.exit(install_hook())
+        if engine_action == "hook":
+            from mcp_server.hook_runner import run as run_hook
+
+            sys.exit(run_hook(args.event_type))
         if engine_action == "handle":
             # Register every Hero policy that ships enabled-by-default.
             # Without this, the hook runs the engine but ZERO policies
             # are registered → every edit gets ALLOW silently. (Week-4
             # R2 #5 caught this — same class of "silent wiring miss"
             # as Week-1 R3.)
-            try:
-                from mcp_server.engine import register_default_policies
+            from mcp_server.hook_runner import register_policies
 
-                register_default_policies()
-            except Exception:
-                pass  # never let policy registration break the hook
-            # Auto-register the engine sprint's demo policy when the
-            # env var is set (acceptance-test harness; not used in prod).
-            try:
-                from mcp_server.engine.demo_policy import maybe_register as _maybe_demo
-
-                _maybe_demo()
-            except Exception:
-                pass  # never let demo policy registration break the hook
+            register_policies()
             if getattr(args, "ide", "claude") == "antigravity":
                 from mcp_server.engine.wiring import antigravity_hooks
 
@@ -2975,11 +2984,15 @@ def cmd_clean(
     # `setup` installs them; `clean` now removes them. Single complete
     # uninstall path.
     hooks_dir = Path.home() / ".claude" / "hooks"
-    if hooks_dir.is_dir():
+    from mcp_server.claude_hook_entries import codevira_hooks_in
+
+    registered = codevira_hooks_in(Path.home() / ".claude" / "settings.json")
+    if hooks_dir.is_dir() or registered:
         codevira_hooks = sorted(hooks_dir.glob("codevira-*.sh"))
-        if codevira_hooks:
+        if codevira_hooks or registered:
             print(
                 f"    • ~/.claude/hooks/codevira-*.sh ({len(codevira_hooks)} script(s))"
+                f" and {len(registered)} settings.json hook(s)"
             )
 
             def _remove_hooks():

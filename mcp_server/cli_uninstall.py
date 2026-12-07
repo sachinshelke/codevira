@@ -51,6 +51,8 @@ import sys
 from pathlib import Path
 from typing import IO
 
+from mcp_server import claude_hook_entries
+
 
 def cmd_uninstall(
     *,
@@ -206,8 +208,7 @@ def _build_uninstall_plan(*, keep_data: bool) -> dict:
                     for matcher in hook_def.get("hooks", []) or []:
                         if not isinstance(matcher, dict):
                             continue
-                        cmd = str(matcher.get("command") or "")
-                        if "codevira-" in cmd:
+                        if claude_hook_entries.is_codevira_hook(matcher):
                             has_codevira_hook = True
                             break
             if has_codevira_hook:
@@ -429,11 +430,7 @@ def _remove_claude_hook_entries(path: Path) -> bool:
                 continue
             matchers = hook_def.get("hooks", []) or []
             new_matchers = [
-                m
-                for m in matchers
-                if not (
-                    isinstance(m, dict) and "codevira-" in str(m.get("command") or "")
-                )
+                m for m in matchers if not claude_hook_entries.is_codevira_hook(m)
             ]
             if len(new_matchers) != len(matchers):
                 modified = True

@@ -183,6 +183,22 @@ if not _ts_available:
 
         _indexer_pkg.treesitter_parser = _fake_ts
 
+# ---------------------------------------------------------------------------
+# Windows ignores $HOME: Path.home() reads %USERPROFILE%. Dozens of tests
+# isolate themselves with monkeypatch.setenv("HOME", ...), which on Windows
+# silently left them reading and writing the developer's REAL profile. Mirror
+# the redirect so a test means the same thing on every OS.
+# ---------------------------------------------------------------------------
+if sys.platform == "win32":
+    _setenv = pytest.MonkeyPatch.setenv
+
+    def _setenv_with_profile(self, name, value, prepend=None):
+        _setenv(self, name, value, prepend)
+        if name == "HOME":
+            _setenv(self, "USERPROFILE", value, prepend)
+
+    pytest.MonkeyPatch.setenv = _setenv_with_profile
+
 import mcp_server.paths as paths  # noqa: E402 — must follow stub install
 
 # Eagerly import mcp_server.storage.paths so its module-level

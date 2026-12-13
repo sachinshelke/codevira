@@ -2031,7 +2031,23 @@ def main() -> None:
         # entry, so it — not just the v2.2 scaffold below — has to know this is
         # a team init, or it writes the very line that breaks `--shared`.
         cmd_init._shared = getattr(args, "shared", False)  # type: ignore[attr-defined]
-        cmd_init()
+        # The legacy bootstrap has no preview mode: it creates the data dir,
+        # builds the index and writes editor configs. A dry run must skip it
+        # and say what it would have done; the scaffold below previews itself.
+        if getattr(args, "dry_run", False):
+            print()
+            print("  [dry-run] A real `codevira init` would also:")
+            print("    • create this project's data dir under ~/.codevira/projects/")
+            print("    • build the code index")
+            if cmd_init._no_inject:  # type: ignore[attr-defined]
+                print("    • skip editor MCP configs (--no-inject)")
+            else:
+                print(
+                    "    • add codevira to the MCP config of every detected AI tool "
+                    "(pass --no-inject to skip)"
+                )
+        else:
+            cmd_init()
         # v2.2.0: scaffold .codevira/ (in-repo storage layer).
         # v3.0.0: -y/--yes always passes through (init has always run
         # non-interactively for the .codevira/ scaffold; the only

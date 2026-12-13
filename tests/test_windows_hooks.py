@@ -88,8 +88,17 @@ def test_block_verdict_passes_through(home, monkeypatch, capsys):
 # ── end to end: the registered command, with no shell ───────────────────────
 
 
-def test_registered_command_blocks_a_locked_non_ascii_file(tmp_path):
-    """Exactly what Claude Code does with exec form: spawn command + args."""
+@pytest.mark.parametrize(
+    "prefix",
+    [b"", b"\xef\xbb\xbf"],
+    ids=["plain", "bom"],  # .NET and PowerShell callers prepend a UTF-8 BOM
+)
+def test_registered_command_blocks_a_locked_non_ascii_file(tmp_path, prefix):
+    """Exactly what Claude Code does with exec form: spawn command + args.
+
+    A payload that starts with a BOM must still be read: unread input means
+    "allow", so a BOM would silently let a locked file be edited.
+    """
     home = tmp_path / "José Núñez"
     project = tmp_path / "My Projects" / "café app"
     home.mkdir()
@@ -128,7 +137,7 @@ def test_registered_command_blocks_a_locked_non_ascii_file(tmp_path):
         [hook["command"], *hook["args"]],
         cwd=project,
         env=env,
-        input=json.dumps(event, ensure_ascii=False).encode("utf-8"),
+        input=prefix + json.dumps(event, ensure_ascii=False).encode("utf-8"),
         capture_output=True,
         timeout=90,
     )

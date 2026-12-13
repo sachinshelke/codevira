@@ -14,15 +14,25 @@ import sys
 
 
 def ensure_utf8_streams() -> None:
-    """Switch stdin, stdout and stderr to UTF-8 on Windows. Never raises."""
+    """Switch stdin, stdout and stderr to UTF-8 on Windows. Never raises.
+
+    Input is read as ``utf-8-sig``, which drops a leading byte-order mark:
+    .NET and PowerShell prepend one to what they pipe in, and a hook that
+    cannot parse its input allows the edit, so a BOM would have let a
+    locked file be changed.
+    """
     if sys.platform != "win32":
         return
-    for stream in (sys.stdin, sys.stdout, sys.stderr):
+    for stream, encoding in (
+        (sys.stdin, "utf-8-sig"),
+        (sys.stdout, "utf-8"),
+        (sys.stderr, "utf-8"),
+    ):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is None:
             continue  # replaced by a test harness or detached (pythonw)
         try:
-            reconfigure(encoding="utf-8", errors="replace")
+            reconfigure(encoding=encoding, errors="replace")
         except (OSError, ValueError):
             continue  # already read from, or closed: keep what we have
 

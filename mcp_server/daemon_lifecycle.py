@@ -47,6 +47,8 @@ from mcp_server.daemon_service import ServiceCtl, ServiceError, log_path
 
 DEFAULT_TIMEOUT_S = 10.0
 _POLL_S = 0.1
+#: Health checks / stop requests tried before `stop` falls back to killing.
+_STOP_ATTEMPTS = 3
 
 #: Children this process spawned, so a dead one is reaped (a zombie still
 #: answers ``kill(pid, 0)``).
@@ -399,6 +401,14 @@ def stop(
         return result
 
     health = probe(info["port"])
+    if sys.platform == "win32":
+        # A busy machine can make one /health outlast its 2 s timeout, and a
+        # miss here means killing a daemon that could have finished its writes.
+        for _ in range(_STOP_ATTEMPTS - 1):
+            if (health is not None and health.get("pid") == pid) or not pid_alive(pid):
+                break
+            time.sleep(_POLL_S)
+            health = probe(info["port"])
     verified = (health is not None and health.get("pid") == pid) or _is_daemon_process(
         pid
     )
@@ -414,13 +424,16 @@ def stop(
 
     # Windows has no signal that lets the daemon finish its work, so ask it
     # first. The token goes only to a port that answered as this daemon.
-    asked = (
-        sys.platform == "win32"
-        and health is not None
-        and health.get("pid") == pid
-        and _ask_to_shut_down(info["port"])
-    )
-    if not (asked and _gone_within(pid, timeout)):
+    asked = False
+    if sys.platform == "win32" and health is not None and health.get("pid") == pid:
+        for _ in range(_STOP_ATTEMPTS):
+            if _ask_to_shut_down(info["port"]):
+                asked = True
+                break
+            if not pid_alive(pid):
+                break  # it heard an earlier request whose reply was lost
+            time.sleep(_POLL_S)
+    if not (asked and _gone_within(pid, timeout)) and pid_alive(pid):
         _signal_and_wait(pid, timeout)
     with contextlib.suppress(OSError):
         cur = read_info()

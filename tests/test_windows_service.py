@@ -124,6 +124,51 @@ def test_stop_asks_before_it_kills(home, monkeypatch):
     assert daemon.wait(timeout=10) == 0
 
 
+def _stop_without_killing(monkeypatch, **patches):
+    def _no_killing(pid, *, force=False):
+        raise AssertionError("the daemon was killed instead of asked to stop")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(lc._procs, "terminate", _no_killing)
+        for name, value in patches.items():
+            patched.setattr(lc, name, value)
+        return lc.stop(timeout=30)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="POSIX stops with SIGTERM")
+def test_stop_still_asks_when_one_health_check_misses(home, monkeypatch):
+    """On a busy machine one /health can outlast its 2 s timeout. That one
+    miss used to mean "cannot ask", so the daemon was killed mid-write."""
+    info = lc.start(port=0, timeout=30)
+    daemon = lc._children[info["pid"]]
+    real_probe, calls = lc.probe, []
+
+    def miss_once(port):
+        calls.append(port)
+        return None if len(calls) == 1 else real_probe(port)
+
+    result = _stop_without_killing(monkeypatch, probe=miss_once)
+
+    assert result["stopped"] is True and result["pid"] == info["pid"]
+    assert daemon.wait(timeout=10) == 0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="POSIX stops with SIGTERM")
+def test_stop_asks_again_when_the_first_request_fails(home, monkeypatch):
+    info = lc.start(port=0, timeout=30)
+    daemon = lc._children[info["pid"]]
+    real_ask, calls = lc._ask_to_shut_down, []
+
+    def fail_once(port):
+        calls.append(port)
+        return False if len(calls) == 1 else real_ask(port)
+
+    result = _stop_without_killing(monkeypatch, _ask_to_shut_down=fail_once)
+
+    assert result["stopped"] is True and len(calls) == 2
+    assert daemon.wait(timeout=10) == 0
+
+
 def test_stop_still_works_when_the_request_fails(home, monkeypatch):
     info = lc.start(port=0, timeout=30)
     monkeypatch.setattr(lc, "_ask_to_shut_down", lambda *a, **k: False)

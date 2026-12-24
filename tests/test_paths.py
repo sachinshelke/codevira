@@ -1211,3 +1211,48 @@ class TestProjectRootPinning:
         assert r2 == b
         # The outer context is untouched by either request's pin.
         assert paths._pinned_root.get() is None
+
+
+class TestResolvedStartCache:
+    """resolve() costs ~1 ms on some Windows machines and project discovery
+    runs on every tool call, so absolute start folders are resolved once."""
+
+    def test_absolute_start_is_resolved_once(self, tmp_path, monkeypatch):
+        import mcp_server.paths as paths
+
+        paths.invalidate_data_dir_cache()
+        calls = []
+        real = Path.resolve
+
+        def counting(self, *a, **kw):
+            calls.append(str(self))
+            return real(self, *a, **kw)
+
+        monkeypatch.setattr(Path, "resolve", counting)
+        first = paths._resolve_start(tmp_path)
+        again = paths._resolve_start(tmp_path)
+
+        assert first == again == real(tmp_path)
+        assert calls.count(str(tmp_path)) == 1
+
+    def test_invalidation_clears_it(self, tmp_path):
+        import mcp_server.paths as paths
+
+        paths._resolve_start(tmp_path)
+        assert str(tmp_path) in paths._resolved_start_cache
+        paths.invalidate_data_dir_cache()
+        assert paths._resolved_start_cache == {}
+
+    def test_relative_start_is_not_cached(self, tmp_path, monkeypatch):
+        import mcp_server.paths as paths
+
+        paths.invalidate_data_dir_cache()
+        monkeypatch.chdir(tmp_path)
+        assert paths._resolve_start(Path("sub")) == (tmp_path / "sub").resolve()
+        assert paths._resolved_start_cache == {}
+
+    def test_markers_are_checked_codevira_first(self):
+        import mcp_server.paths as paths
+
+        assert isinstance(paths._PROJECT_MARKERS, tuple)
+        assert paths._PROJECT_MARKERS[:2] == (".codevira", ".git")

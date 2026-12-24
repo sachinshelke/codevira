@@ -358,15 +358,18 @@ def resolve_request_project(raw: str | None) -> tuple[Path | None, str | None]:
 # ---------------------------------------------------------------------------
 
 #: Markers that identify a project root when walking upward.
-_PROJECT_MARKERS = frozenset(
-    {
-        ".git",
-        "pyproject.toml",
-        "package.json",
-        "go.mod",
-        "Cargo.toml",
-        ".codevira",
-    }
+# Checked in this order, one stat each, on every tool call. Any one marker
+# makes the folder a root, so the order only decides how soon the check stops:
+# ``.codevira`` first (every initialized project has it), then ``.git``. A set
+# here iterated in a per-process random order (string hashing), so the same
+# project cost 1 stat in one process and 6 in the next.
+_PROJECT_MARKERS = (
+    ".codevira",
+    ".git",
+    "pyproject.toml",
+    "package.json",
+    "go.mod",
+    "Cargo.toml",
 )
 
 
@@ -575,6 +578,28 @@ def _find_project_by_git_remote(remote_url: str | None) -> Path | None:
 # ---------------------------------------------------------------------------
 
 
+# Resolved form of each absolute start folder. resolve() is GetFinalPathName on
+# Windows, which costs ~1 ms on some machines, and this runs on every tool
+# call with the same few folders. Relative paths are not cached (they depend
+# on the cwd). Cleared by invalidate_data_dir_cache (set_project_dir, init,
+# migration); bounded so a process that wanders many folders stays small.
+_resolved_start_cache: dict[str, Path] = {}
+_RESOLVED_START_MAX = 64
+
+
+def _resolve_start(start: Path) -> Path:
+    if not start.is_absolute():
+        return start.resolve()
+    key = str(start)
+    hit = _resolved_start_cache.get(key)
+    if hit is None:
+        hit = start.resolve()
+        if len(_resolved_start_cache) >= _RESOLVED_START_MAX:
+            _resolved_start_cache.clear()
+        _resolved_start_cache[key] = hit
+    return hit
+
+
 def _discover_project_root(start: Path) -> Path:
     """Walk upward from *start* to find the nearest project root.
 
@@ -591,7 +616,7 @@ def _discover_project_root(start: Path) -> Path:
     resolved to ``$HOME`` and got refused. The skip lets the walk fall through
     to the real ``start`` directory instead.
     """
-    start = start.resolve()
+    start = _resolve_start(start)
     for candidate in (start, *start.parents):
         # Already resolved, so skip the second resolve() (a costly
         # GetFinalPathName call on Windows; this runs on every tool call).
@@ -630,7 +655,7 @@ def _resolve_project_root() -> Path:
         return _discover_project_root(_project_dir_override)
     env_override = os.environ.get(_PROJECT_DIR_ENV)
     if env_override:
-        return _discover_project_root(Path(env_override).resolve())
+        return _discover_project_root(Path(env_override))
     return _discover_project_root(Path.cwd())
 
 
@@ -1112,6 +1137,7 @@ def invalidate_data_dir_cache(project_root: Path | None = None) -> None:
     # re-resolves — init/migration/set_project_dir may have moved the root out
     # from under an earlier pin. (Context-scoped since Phase 31.)
     reset_pinned_root()
+    _resolved_start_cache.clear()
     if project_root is None:
         _data_dir_cache.clear()
     else:

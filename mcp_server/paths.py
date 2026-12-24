@@ -593,7 +593,9 @@ def _discover_project_root(start: Path) -> Path:
     """
     start = start.resolve()
     for candidate in (start, *start.parents):
-        if is_invalid_project_root(candidate) is not None:
+        # Already resolved, so skip the second resolve() (a costly
+        # GetFinalPathName call on Windows; this runs on every tool call).
+        if _invalid_root_reason(candidate, candidate) is not None:
             continue  # never resolve to $HOME / a system top-level
         for marker in _PROJECT_MARKERS:
             if (candidate / marker).exists():
@@ -724,16 +726,41 @@ def is_invalid_project_root(p: Path) -> str | None:
     raw input and return ``None`` only if neither matches; we never want
     to mask weirdness as "valid".
     """
-    candidates: list[Path] = [p]
     try:
-        resolved = p.resolve()
-        candidates.append(resolved)
+        resolved: Path | None = p.resolve()
     except (OSError, RuntimeError):
         resolved = None
+    return _invalid_root_reason(p, resolved)
+
+
+#: (str(Path.home()), its resolved form). Path.home() reads the environment,
+#: so the key notices a changed HOME/USERPROFILE; only the resolve() is saved.
+_home_cache: tuple[str, Path | None] | None = None
+
+
+def _resolved_home() -> Path | None:
+    global _home_cache
     try:
-        home = Path.home().resolve()
+        raw = str(Path.home())
+    except (OSError, RuntimeError):
+        return None
+    cached = _home_cache
+    if cached is not None and cached[0] == raw:
+        return cached[1]
+    try:
+        home: Path | None = Path(raw).resolve()
     except (OSError, RuntimeError):
         home = None
+    _home_cache = (raw, home)
+    return home
+
+
+def _invalid_root_reason(p: Path, resolved: Path | None) -> str | None:
+    """:func:`is_invalid_project_root` with ``p.resolve()`` already done."""
+    candidates: list[Path] = [p]
+    if resolved is not None and resolved != p:
+        candidates.append(resolved)
+    home = _resolved_home()
     if home is not None:
         for cand in candidates:
             if cand == home:
@@ -751,6 +778,37 @@ def is_invalid_project_root(p: Path) -> str | None:
     return None
 
 
+_SYSTEM_DIR_VARS = ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData")
+_system_dirs_cache: (
+    tuple[tuple[str | None, ...], tuple[str | None, frozenset[str]]] | None
+) = None
+
+
+def _windows_system_dirs(home: Path | None) -> tuple[str | None, frozenset[str]]:
+    """(normcased SystemRoot, normcased exact system folders), cached per env."""
+    global _system_dirs_cache
+    key = (
+        os.environ.get("SystemRoot"),
+        *(os.environ.get(name) for name in _SYSTEM_DIR_VARS),
+        os.environ.get("SystemDrive", "C:"),
+        str(home) if home is not None else None,
+    )
+    cached = _system_dirs_cache
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    system_root = key[0]
+    exact = [os.environ.get(name) for name in _SYSTEM_DIR_VARS]
+    exact.append(os.environ.get("SystemDrive", "C:") + "\\Users")
+    if home is not None:
+        exact.append(str(home.parent))
+    value = (
+        os.path.normcase(str(Path(system_root))) if system_root else None,
+        frozenset(os.path.normcase(str(Path(v))) for v in exact if v),
+    )
+    _system_dirs_cache = (key, value)
+    return value
+
+
 def _is_windows_system_dir(cand: Path, home: Path | None) -> bool:
     """Drive and share roots, Windows, Program Files, ProgramData, C:\\Users.
 
@@ -764,17 +822,13 @@ def _is_windows_system_dir(cand: Path, home: Path | None) -> bool:
         cand = Path(text[4:])
     if cand.parent == cand:  # C:\ or \\server\share
         return True
-    system_root = os.environ.get("SystemRoot")
-    if system_root and (cand == Path(system_root) or Path(system_root) in cand.parents):
+    system_root, exact = _windows_system_dirs(home)
+    norm = os.path.normcase(str(cand))
+    if system_root and (
+        norm == system_root or norm.startswith(system_root.rstrip("\\") + "\\")
+    ):
         return True
-    exact = [
-        os.environ.get(name)
-        for name in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData")
-    ]
-    exact.append(os.environ.get("SystemDrive", "C:") + "\\Users")
-    if home is not None:
-        exact.append(str(home.parent))
-    return any(value and cand == Path(value) for value in exact)
+    return norm in exact
 
 
 class ProjectFolderMissingError(ValueError):

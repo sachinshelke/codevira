@@ -982,6 +982,18 @@ def main() -> None:
             default=10.0,
             help="Seconds to wait for the daemon to answer (default: 10)",
         )
+    _p = daemon_sub.add_parser(
+        "supervise",
+        help="Run the daemon and restart it if it crashes (what the Windows "
+        "logon task runs; `daemon stop` ends it)",
+    )
+    _p.add_argument("--port", type=int, default=7117)
+    _p.add_argument(
+        "--delay",
+        type=float,
+        default=10.0,
+        help="Seconds to wait before restarting a crashed daemon (default: 10)",
+    )
     _p = daemon_sub.add_parser("stop", help="Stop the daemon gracefully")
     _p.add_argument("--timeout", type=float, default=10.0)
     _p = daemon_sub.add_parser(

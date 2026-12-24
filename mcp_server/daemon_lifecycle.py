@@ -390,6 +390,14 @@ def stop(
             "`codevira daemon start`)",
         )
 
+    if sys.platform == "win32":
+        # A supervisor (the logon task) restarts a daemon that exits; this
+        # tells it the exit is a stop. Left alone, a later supervisor clears it.
+        from mcp_server.daemon_supervisor import request_stop
+
+        with contextlib.suppress(OSError):
+            request_stop()
+
     info = read_info()
     if info is None:
         clear_stale_info()  # garbage file, if any
@@ -458,6 +466,21 @@ def _restart_running(
             raise DaemonError(
                 f"launchd restarted the daemon but it did not answer within "
                 f"{timeout:g}s. See {log_path()}."
+            )
+        return {**new, "action": "restarted"}
+    from mcp_server.daemon_supervisor import RESTART_DELAY_S, supervisor_pid
+
+    if sys.platform == "win32" and supervisor_pid() is not None:
+        # Under the logon task's supervisor: let the daemon exit WITHOUT the
+        # stop marker and the supervisor starts it again (kickstart, above).
+        if not (_ask_to_shut_down(port) and _gone_within(old_pid, timeout)):
+            _signal_and_wait(old_pid, timeout)
+        new = _wait_healthy(timeout + RESTART_DELAY_S, not_pid=old_pid)
+        if new is None:
+            raise DaemonError(
+                f"The daemon stopped but its supervisor did not start it again "
+                f"within {timeout + RESTART_DELAY_S:g}s. See {log_path()}, or run "
+                f"`codevira daemon start`."
             )
         return {**new, "action": "restarted"}
     stop(timeout, svc)

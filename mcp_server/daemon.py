@@ -972,6 +972,12 @@ def run_daemon(port: int = DEFAULT_PORT) -> int:
             from mcp_server._mcp_registry import unregister
 
             unregister()
+        from mcp_server.daemon_supervisor import EXIT_RESTART, SUPERVISED_ENV
+
+        if os.environ.get(SUPERVISED_ENV) == "1":
+            # The Windows supervisor starts the new code; a replacement we
+            # started ourselves would run beside the one it starts.
+            return EXIT_RESTART
         argv = [
             sys.executable,
             "-m",

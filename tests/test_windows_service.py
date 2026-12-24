@@ -204,7 +204,7 @@ def test_install_registers_a_per_user_logon_task(tmp_path, monkeypatch):
     command = task.find("t:Actions/t:Exec/t:Command", NS).text
     assert command.startswith('"') and command.endswith('"')
     args = task.find("t:Actions/t:Exec/t:Arguments", NS).text
-    assert args == "-m mcp_server daemon start --port 7117"
+    assert args == "-m mcp_server daemon supervise --port 7117"
     limit = task.find("t:Settings/t:ExecutionTimeLimit", NS).text
     assert limit == "PT0S"
 

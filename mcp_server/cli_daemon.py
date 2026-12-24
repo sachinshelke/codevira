@@ -79,6 +79,10 @@ def cmd_daemon(args) -> int:
         from mcp_server.daemon import run_daemon
 
         return run_daemon(port=args.port)
+    if action == "supervise":
+        from mcp_server.daemon_supervisor import supervise
+
+        return supervise(args.port, delay=args.delay)
 
     if action is None:
         print(

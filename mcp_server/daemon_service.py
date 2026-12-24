@@ -2,8 +2,8 @@
 daemon_service.py — starting the shared daemon without being asked.
 
 macOS: a launchd agent that keeps it alive. Windows: a per-user scheduled
-task that runs ``daemon start`` at sign-in (no administrator rights; Task
-Scheduler does not supervise the daemon afterwards).
+task that runs ``daemon supervise`` at sign-in (no administrator rights). Task
+Scheduler only starts it; the supervisor restarts a daemon that crashes.
 
 Label ``com.codevira.daemon`` (distinct from the older ``codevira serve``
 agent in ``launchd.py``, which this never touches). The agent runs
@@ -105,7 +105,9 @@ def build_task_xml(port: int) -> str:
     python = windowless if windowless.is_file() else Path(sys.executable)
     user = escape(_task_user())
     command = escape(f'"{python}"')
-    arguments = escape(f"-m mcp_server daemon start --port {port}")
+    # supervise, not start: Task Scheduler does not restart a crashed program,
+    # so the task runs the supervisor that does (daemon_supervisor.py).
+    arguments = escape(f"-m mcp_server daemon supervise --port {port}")
     folder = escape(str(get_global_home()))
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">

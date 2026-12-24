@@ -295,14 +295,29 @@ is_release_command_fallback() {
 # ─── Read tool-call JSON from stdin ────────────────────────────────────────
 INPUT=$(cat)
 
+# A python3 that actually runs. On Windows `python3` is often the Microsoft
+# Store placeholder: `command -v` finds it, but running it only prints an
+# install hint. Python there is usually `python`. Probing (not just looking
+# up) keeps the placeholder from turning every check into a parse error.
+PY=""
+for _py in python3 python; do
+  if command -v "$_py" >/dev/null 2>&1 \
+     && "$_py" -c 'import sys; sys.exit(sys.version_info[0] != 3)' >/dev/null 2>&1; then
+    PY="$_py"
+    break
+  fi
+done
+
 # One python3 process per Bash call: it parses the JSON *and* decides.
 # Output is "<verdict>\n<command>", so the raw command survives for the
 # error messages and the audit log.
-if command -v python3 >/dev/null 2>&1; then
-  DETECT=$(printf '%s' "$INPUT" | python3 -c "$_PY_DETECT" 2>/dev/null || printf 'ERROR\n')
+if [ -n "$PY" ]; then
+  DETECT=$(printf '%s' "$INPUT" | "$PY" -c "$_PY_DETECT" 2>/dev/null || printf 'ERROR\n')
 else
   DETECT="ERROR"
 fi
+# Python on Windows writes CRLF to a pipe; "ALLOW\r" would match no verdict.
+DETECT=${DETECT//$'\r'/}
 
 VERDICT="${DETECT%%$'\n'*}"
 case "$DETECT" in
@@ -339,8 +354,8 @@ if [ "${CODEVIRA_RELEASE_OVERRIDE:-}" = "1" ]; then
 fi
 
 # Now that we know we're blocking a release, python3 is non-negotiable.
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "RELEASE BLOCKED: python3 not on PATH — cannot verify gauntlet evidence." >&2
+if [ -z "$PY" ]; then
+  echo "RELEASE BLOCKED: no working python3 (or python) on PATH — cannot verify gauntlet evidence." >&2
   echo "  Install python3 or use CODEVIRA_RELEASE_OVERRIDE=1 (logged)." >&2
   exit 2
 fi
@@ -350,7 +365,7 @@ EVIDENCE_DIR="$REPO_ROOT/.release-evidence"
 
 # Read version from pyproject.toml via env-var-passed path (no string
 # interpolation into python source — eliminates path injection risk).
-VERSION=$(REPO_ROOT="$REPO_ROOT" python3 -c '
+VERSION=$(REPO_ROOT="$REPO_ROOT" "$PY" -c '
 import os, re
 try:
     src = open(os.path.join(os.environ["REPO_ROOT"], "pyproject.toml")).read()
@@ -359,6 +374,7 @@ try:
 except Exception:
     print("")
 ' 2>/dev/null || echo "")
+VERSION=${VERSION//$'\r'/}
 
 if [ -z "$VERSION" ]; then
   echo "RELEASE BLOCKED: cannot determine version from pyproject.toml" >&2
@@ -431,7 +447,7 @@ fi
 # stated reason, and the required set must be PRESENT — enumerating only
 # what is there would let an empty {} pass with zero failing gates.
 HEAD_COMMIT=$(git -C "$(dirname "$EVIDENCE_DIR")" rev-parse HEAD 2>/dev/null || true)
-ALL_PASS=$(EVIDENCE_FILE="$EVIDENCE_FILE" HEAD_COMMIT="$HEAD_COMMIT" python3 -c '
+ALL_PASS=$(EVIDENCE_FILE="$EVIDENCE_FILE" HEAD_COMMIT="$HEAD_COMMIT" "$PY" -c '
 import json, os
 
 REQUIRED = (
@@ -476,6 +492,7 @@ try:
 except Exception:
     print("parse_error")
 ' 2>/dev/null || echo "parse_error")
+ALL_PASS=${ALL_PASS//$'\r'/}
 
 case "$ALL_PASS" in
   all_pass)

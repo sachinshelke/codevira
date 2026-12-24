@@ -35,6 +35,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._bash import BASH
+
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _HOOK = _REPO_ROOT / ".claude" / "hooks" / "pre-release-block.sh"
@@ -44,10 +46,13 @@ _ALLOW = 0
 _BLOCK = 2
 
 
-pytestmark = pytest.mark.skipif(
-    not _HOOK.exists(),
-    reason=".claude/hooks/ is not shipped in the sdist — repo-only test",
-)
+pytestmark = [
+    pytest.mark.skipif(
+        not _HOOK.exists(),
+        reason=".claude/hooks/ is not shipped in the sdist — repo-only test",
+    ),
+    pytest.mark.skipif(BASH is None, reason="the hook is a bash script; no bash here"),
+]
 
 
 def _run(command, tmp_path, *, tool_name="Bash", env_extra=None):
@@ -65,7 +70,7 @@ def _run(command, tmp_path, *, tool_name="Bash", env_extra=None):
 
     payload = json.dumps({"tool_name": tool_name, "tool_input": {"command": command}})
     return subprocess.run(
-        ["bash", str(_HOOK)],
+        [BASH, str(_HOOK)],
         input=payload,
         capture_output=True,
         text=True,

@@ -43,9 +43,13 @@ def _infer_layer(file_path: str) -> str:
 
 
 def _read_python_tree(file_path: str) -> tuple[ast.AST, str] | None:
-    """Read and parse one Python file, or None if it cannot be."""
+    """Read and parse one Python file, or None if it cannot be.
+
+    ``utf-8-sig`` drops a leading byte-order mark (Windows PowerShell 5.1 and
+    some editors write one); ast.parse rejects the U+FEFF it would leave.
+    """
     try:
-        with open(file_path, "r", encoding="utf-8") as f:
+        with open(file_path, "r", encoding="utf-8-sig") as f:
             source = f.read()
         return ast.parse(source), source
     except Exception:

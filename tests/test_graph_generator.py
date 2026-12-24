@@ -70,6 +70,26 @@ from indexer.sqlite_graph import SQLiteGraph  # noqa: E402
 # ---------------------------------------------------------------------------
 
 
+class TestUtf8BomSource:
+    """A Python file saved with a UTF-8 byte-order mark (Windows PowerShell
+    5.1's Set-Content/Out-File -Encoding utf8, some editors) must index like
+    any other: ast.parse rejects the U+FEFF it decodes to, so every symbol and
+    the docstring were silently dropped."""
+
+    def _write(self, tmp_path):
+        f = tmp_path / "pricing.py"
+        f.write_bytes(
+            b'\xef\xbb\xbf"""Pricing rules."""\n\nRATE = 0.1\n\n\ndef wholesale_price(p):\n    return p\n'
+        )
+        return str(f)
+
+    def test_public_symbols(self, tmp_path):
+        assert _get_python_public_symbols(self._write(tmp_path)) == ["wholesale_price"]
+
+    def test_docstring(self, tmp_path):
+        assert _get_python_docstring(self._write(tmp_path)) == "Pricing rules."
+
+
 class TestInferLayer:
     def test_api_handler(self):
         assert _infer_layer("src/api/handler.py") == "api"

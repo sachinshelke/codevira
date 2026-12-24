@@ -430,7 +430,8 @@ def _extract_imports_python(file_path: str, project_root: str) -> list[str]:
     project-local imports only (skips stdlib and third-party packages).
     """
     try:
-        with open(file_path, "r", encoding="utf-8") as f:
+        # utf-8-sig: drop a byte-order mark, which ast.parse rejects.
+        with open(file_path, "r", encoding="utf-8-sig") as f:
             source = f.read()
     except (OSError, UnicodeDecodeError):
         return []

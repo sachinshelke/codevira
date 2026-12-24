@@ -770,9 +770,18 @@ DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024
 LOG_KEEP = 2
 
 
+#: Rotation failures already reported, so a persistent one is logged once
+#: instead of on every check (the check runs every upgrade interval).
+_rotation_warned: set[tuple[str, int | None]] = set()
+
+
 def rotate_log(path: Path, max_bytes: int, keep: int = LOG_KEEP) -> bool:
     """If ``path`` is over ``max_bytes``: shift ``.1``..``.keep``, copy it to
-    ``.1``, truncate it in place. Returns True when it rotated. Never raises."""
+    ``.1``, truncate it in place. Returns True when it rotated. Never raises.
+
+    No log file means nothing to rotate (a daemon run in a terminal writes to
+    the terminal), so that is silent. Any other failure is warned about once.
+    """
     import shutil
 
     try:
@@ -785,8 +794,13 @@ def rotate_log(path: Path, max_bytes: int, keep: int = LOG_KEEP) -> bool:
         shutil.copyfile(path, path.with_name(f"{path.name}.1"))
         os.truncate(path, 0)
         return True
+    except FileNotFoundError:
+        return False
     except OSError as exc:
-        logger.warning("daemon log rotation skipped: %s", exc)
+        key = (str(path), exc.errno)
+        if key not in _rotation_warned:
+            _rotation_warned.add(key)
+            logger.warning("daemon log rotation skipped: %s", exc)
         return False
 
 

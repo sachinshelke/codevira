@@ -79,6 +79,7 @@ class Daemon:
         self.port = info["port"]
         self.info = info
         self.token = token
+        self.output: list[str] = []  # filled by a reader thread
 
     @property
     def url(self) -> str:
@@ -149,6 +150,14 @@ def _start_daemon(
         raise RuntimeError("daemon never wrote daemon.json")
     token = (home / "daemon" / "token").read_text().strip()
     d = Daemon(proc, home, cwd, info, token)
+    # Keep reading the daemon's output. A pipe nobody reads fills (a few KB
+    # on Windows) and the daemon then blocks on its next print, so a test
+    # sees a hang that has nothing to do with the code under test.
+    threading.Thread(
+        target=lambda: d.output.extend(iter(proc.stdout.readline, "")),
+        daemon=True,
+        name="test-daemon-output",
+    ).start()
     # Wait until it actually answers.
     for _ in range(200):
         try:

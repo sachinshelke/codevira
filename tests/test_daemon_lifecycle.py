@@ -723,7 +723,10 @@ class TestRestartAfterUpgrade:
                 except (httpx.HTTPError, ValueError, KeyError):
                     pass
                 time.sleep(0.1)
-            assert after is not None, "daemon did not restart after the upgrade"
+            assert after is not None, (
+                "daemon did not restart after the upgrade. Its output:\n"
+                + "".join(d.output)[-3000:]
+            )
             if sys.platform == "win32":
                 # Windows cannot replace a process image, so a replacement
                 # with a new pid takes over and the old daemon exits.
@@ -791,6 +794,19 @@ class TestLogRotation:
         from mcp_server.daemon import rotate_log
 
         assert rotate_log(tmp_path / "nope.log", 10) is False
+
+    def test_missing_log_is_not_reported_on_every_check(self, tmp_path, caplog):
+        """A daemon run in a terminal has no log file. Warning on each check
+        (every 0.2 s in the upgrade test) filled a pipe nobody read, and the
+        daemon then blocked on its "restarting" line and never restarted."""
+        import logging
+
+        from mcp_server.daemon import rotate_log
+
+        with caplog.at_level(logging.WARNING, logger="codevira.daemon"):
+            for _ in range(5):
+                rotate_log(tmp_path / "logs" / "daemon.log", 10)
+        assert caplog.records == []
 
     def test_running_daemon_bounds_its_log(self, tmp_path):
         import httpx

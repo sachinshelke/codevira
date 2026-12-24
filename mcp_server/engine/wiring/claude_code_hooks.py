@@ -327,10 +327,16 @@ def _emit(verdict: PolicyVerdict, event: HookEvent) -> int:
                 pass
             return 2
 
-        payload: dict[str, Any] = {
-            "continue": False,
-            "stopReason": msg,
-        }
+        # PreToolUse: deny the one call and let the turn go on. Claude Code
+        # reads this JSON even on exit 2, and "continue": false there makes
+        # Claude end its turn: after any veto the agent stopped without
+        # saying what happened or trying a way that respects the decision.
+        # The deny (and exit 2, for older versions) is what blocks the call.
+        payload: dict[str, Any] = (
+            {}
+            if cc_event_name == "PreToolUse"
+            else {"continue": False, "stopReason": msg}
+        )
         # Modern hookSpecificOutput for PreToolUse/UserPromptSubmit
         # event types that support permission semantics.
         if cc_event_name in {"PreToolUse", "UserPromptSubmit"}:

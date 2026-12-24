@@ -121,11 +121,10 @@ class TestClaudeCodeHookWiring:
         rc, out = self._run_handler("PreToolUse", raw, monkeypatch)
         assert rc == 2  # Claude Code semantics: 2 = blocked
         payload = json.loads(out)
-        assert payload["continue"] is False
-        assert (
-            "py.bak" in payload["stopReason"].lower()
-            or "backup" in payload["stopReason"].lower()
-        )
+        reason = payload["hookSpecificOutput"]["permissionDecisionReason"].lower()
+        assert payload["hookSpecificOutput"]["permissionDecision"] == "deny"
+        assert payload.get("continue") is not False  # the turn goes on
+        assert "py.bak" in reason or "backup" in reason
 
     def test_pre_tool_use_allows_normal_edit(self, tmp_path, monkeypatch):
         proj = tmp_path / "proj"

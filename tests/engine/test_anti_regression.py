@@ -719,6 +719,58 @@ class TestRegistration:
 # =====================================================================
 
 
+class TestMultiEdit:
+    """A MultiEdit's proposed_diff joins every edit into one before/after pair,
+    so deleting a fix's code in one edit is diluted by the others (the joined
+    "after" is no longer empty). Antigravity sends multi-chunk edits often.
+    Each edit must also be judged on its own."""
+
+    def _event(self, edits: list[dict[str, str]]) -> HookEvent:
+        from mcp_server.engine.wiring._diff_envelope import synthesize_proposed_diff
+
+        target = Path("/p/stock.py")
+        tool_input = {"file_path": str(target), "edits": edits}
+        return HookEvent(
+            event_type=EventType.PRE_TOOL_USE,
+            project_root=Path("/p"),
+            tool_name="MultiEdit",
+            tool_input=tool_input,
+            target_file=target,
+            proposed_diff=synthesize_proposed_diff("MultiEdit", tool_input, target),
+        )
+
+    _FIX = {
+        "id": 1,
+        "file_path": "stock.py",
+        "description": "fix: refuse to ship more items than are in stock",
+        "source": "git",
+        "commit_sha": "abc12345abc",
+        "line_start": 0,
+        "line_end": 0,
+    }
+    _GUARD = "if count > qty:\n    raise ValueError('only some in stock')\n"
+
+    def test_deleting_a_fix_in_one_of_several_edits_blocks(self):
+        event = self._event(
+            [
+                {"old_string": "def add_stock", "new_string": "def add_stock"},
+                {"old_string": self._GUARD, "new_string": ""},
+            ]
+        )
+        signals = _FakeSignals(fixes_for={Path("/p/stock.py"): [self._FIX]})
+        assert AntiRegression().evaluate(event, signals).is_blocking()
+
+    def test_several_harmless_edits_still_allowed(self):
+        event = self._event(
+            [
+                {"old_string": "a = 1", "new_string": "a = 2"},
+                {"old_string": "b = 1", "new_string": "b = 2"},
+            ]
+        )
+        signals = _FakeSignals(fixes_for={Path("/p/stock.py"): [self._FIX]})
+        assert not AntiRegression().evaluate(event, signals).is_blocking()
+
+
 class TestEdgeCases:
     def test_fix_with_empty_description_handled(self):
         policy = AntiRegression()

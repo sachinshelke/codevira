@@ -33,6 +33,10 @@ _MODES = ("off", "warn", "block")
 #: a real user reports missed regressions, lift to 50.)
 _MAX_FIXES_PER_FILE = 20
 
+#: Cap on the edits of one MultiEdit judged one by one (bounds the
+#: fixes x edits is_revert calls on the hook's hot path).
+_MAX_EDITS_JUDGED = 20
+
 
 class AntiRegression(Policy):
     """Block edits that look like reverts of previously-fixed bugs."""
@@ -131,10 +135,11 @@ class AntiRegression(Policy):
         # Newest fixes first (signals.fixes already returns newest-first
         # per Week-2 SQL ORDER BY).
         candidates = fixes[:_MAX_FIXES_PER_FILE]
+        changes = [diff, *self._per_edit_diffs(event)]
         reverting: list[dict[str, Any]] = []
         for fix in candidates:
             try:
-                if is_revert(diff, fix):
+                if any(is_revert(change, fix) for change in changes):
                     reverting.append(fix)
             except Exception:  # noqa: BLE001
                 # Per-fix failure (malformed fix record, etc.) MUST NOT
@@ -150,6 +155,27 @@ class AntiRegression(Policy):
             reverting=reverting,
             total_fixes_count=len(fixes),
         )
+
+    @staticmethod
+    def _per_edit_diffs(event: HookEvent) -> list[str]:
+        """One before/after envelope per edit of a MultiEdit.
+
+        The event's proposed_diff joins every edit, so deleting a fix's code
+        in one edit is diluted by the others. Judging each edit on its own
+        catches it. Antigravity's multi-chunk edits arrive as MultiEdit.
+        """
+        if event.tool_name != "MultiEdit":
+            return []
+        edits = (event.tool_input or {}).get("edits")
+        if not isinstance(edits, list) or len(edits) < 2:
+            return []
+        from mcp_server.engine.wiring._diff_envelope import _envelope
+
+        return [
+            _envelope(str(e.get("old_string", "")), str(e.get("new_string", "")))
+            for e in edits[:_MAX_EDITS_JUDGED]
+            if isinstance(e, dict)
+        ]
 
     # ---- Verdict construction ----
 

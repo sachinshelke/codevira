@@ -15,6 +15,7 @@ v1.6 additions:
 
 from __future__ import annotations
 
+from mcp_server._textenc import read_config_text
 import contextlib
 import contextvars
 import json
@@ -138,7 +139,7 @@ def _is_valid_json(path: Path) -> bool:
     try:
         import json
 
-        json.loads(path.read_text(encoding="utf-8-sig"))
+        json.loads(read_config_text(path))
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -164,7 +165,7 @@ def _config_file_proves_install(path: Path) -> bool:
     if not path.is_file():
         return False
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        text = read_config_text(path)
     except (OSError, UnicodeDecodeError) as exc:
         logger.warning("Could not read IDE config %s: %s", path, exc)
         return False
@@ -389,7 +390,7 @@ def _read_json_safe(path: Path) -> dict:
     if not path.exists():
         return {}
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        text = read_config_text(path)
     except (OSError, UnicodeDecodeError) as e:
         logger.warning("Could not read %s: %s", path, e)
         return {}
@@ -433,7 +434,7 @@ def _write_json_safe(path: Path, data: dict) -> None:
     # survives untouched.
     if path.exists():
         try:
-            existing_text = path.read_text(encoding="utf-8-sig")
+            existing_text = read_config_text(path)
         except UnicodeDecodeError as e:
             raise ConfigUnreadableError(
                 f"refusing to overwrite {path}: it is not saved as UTF-8 ({e}). "

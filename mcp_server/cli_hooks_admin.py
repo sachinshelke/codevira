@@ -15,6 +15,7 @@ Kept in its own module so additions don't inflate the public surface of
 
 from __future__ import annotations
 
+from mcp_server._textenc import read_config_text
 import json
 import shutil
 from pathlib import Path
@@ -247,7 +248,7 @@ def cmd_hooks_uninstall(*, dry_run: bool = False, yes: bool = False) -> int:
 
     if settings_path.is_file() and settings_will_change:
         try:
-            data = json.loads(settings_path.read_text(encoding="utf-8-sig"))
+            data = json.loads(read_config_text(settings_path))
             claude_hook_entries.strip_codevira_hooks(data)
             # v3.0.0 round-3: shared atomic-write helper (was a fixed
             # ``.json.tmp`` suffix — race shape if two unregister

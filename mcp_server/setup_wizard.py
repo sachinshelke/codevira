@@ -66,6 +66,7 @@ the load-bearing surface.
 
 from __future__ import annotations
 
+from mcp_server._textenc import read_config_text
 import json
 import shutil
 import sys
@@ -639,7 +640,7 @@ def _install_hook_registrations(step: SetupStep, *, dry_run: bool) -> StepResult
     existing: dict = {}
     if settings_path.exists():
         try:
-            existing = json.loads(settings_path.read_text(encoding="utf-8-sig"))
+            existing = json.loads(read_config_text(settings_path))
             if not isinstance(existing, dict):
                 existing = {}
         except UnicodeDecodeError:

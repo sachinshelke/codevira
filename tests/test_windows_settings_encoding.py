@@ -93,3 +93,76 @@ def test_editor_config_in_the_ansi_code_page_is_never_overwritten(
     with pytest.raises(ide_inject.ConfigUnreadableError):
         ide_inject._write_json_safe(path, data)
     assert path.read_bytes() == raw
+
+
+# ── UTF-16 (Windows PowerShell 5.1 `>`, Notepad "Unicode") ─────────────────
+# It decodes without loss, and the editors themselves read UTF-8, so codevira
+# reads it and writes it back as UTF-8 rather than refusing it.
+
+
+def _write_utf16(path: Path, data: dict) -> None:
+    path.write_bytes(codecs.BOM_UTF16_LE + json.dumps(data).encode("utf-16-le"))
+
+
+def _utf8_json(path: Path) -> dict:
+    raw = path.read_bytes()
+    assert not raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    return json.loads(raw.decode("utf-8"))
+
+
+def test_decode_config_bytes_reads_every_bom() -> None:
+    from mcp_server._textenc import decode_config_bytes
+
+    text = '{"name": "Jos\u00e9"}'
+    for raw in (
+        text.encode("utf-8"),
+        codecs.BOM_UTF8 + text.encode("utf-8"),
+        codecs.BOM_UTF16_LE + text.encode("utf-16-le"),
+        codecs.BOM_UTF16_BE + text.encode("utf-16-be"),
+    ):
+        assert decode_config_bytes(raw) == text
+    with pytest.raises(UnicodeDecodeError):
+        decode_config_bytes(text.encode("cp1252"))
+
+
+def test_our_hooks_are_found_in_a_utf16_file(settings: Path) -> None:
+    _write_utf16(settings, _SETTINGS)
+    assert claude_hook_entries.codevira_hooks_in(settings) == [_OURS]
+
+
+def test_setup_registers_into_a_utf16_file_and_saves_utf8(settings: Path) -> None:
+    _write_utf16(settings, _SETTINGS)
+    result = _register()
+    assert result.succeeded, result.error
+    data = _utf8_json(settings)
+    assert data["model"] == "opus"
+    assert "PreToolUse" in data["hooks"]
+
+
+def test_uninstall_edits_a_utf16_file(settings: Path) -> None:
+    _write_utf16(settings, _SETTINGS)
+    assert _remove_claude_hook_entries(settings)
+    assert _utf8_json(settings) in ({"model": "opus"}, {"model": "opus", "hooks": {}})
+
+
+def test_editor_config_in_utf16_is_merged_not_refused(tmp_path: Path) -> None:
+    path = tmp_path / "mcp.json"
+    _write_utf16(path, {"mcpServers": {"other": {"command": "Jos\u00e9"}}})
+    assert ide_inject._is_valid_json(path)
+    assert ide_inject._config_file_proves_install(path)
+    data = ide_inject._read_json_safe(path)
+    data["mcpServers"]["codevira"] = {"command": "codevira"}
+    ide_inject._write_json_safe(path, data)
+    written = _utf8_json(path)
+    assert written["mcpServers"]["other"] == {"command": "Jos\u00e9"}
+    assert "codevira" in written["mcpServers"]
+
+
+def test_daemon_setup_reads_a_utf16_config(tmp_path: Path) -> None:
+    from mcp_server import setup_daemon
+
+    path = tmp_path / ".claude.json"
+    _write_utf16(path, {"projects": {}})
+    data, raw = setup_daemon._read_strict(path)
+    assert data == {"projects": {}}
+    assert raw == path.read_bytes()  # kept byte-exact for the undo manifest

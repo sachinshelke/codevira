@@ -51,6 +51,7 @@ changed since, and otherwise revert only the entries we touched.
 
 from __future__ import annotations
 
+from mcp_server._textenc import decode_config_bytes
 import copy
 import hashlib
 import json
@@ -183,7 +184,7 @@ def _read_strict(path: Path) -> tuple[dict | None, bytes | None]:
     if not raw.strip():
         return {}, raw
     try:
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(decode_config_bytes(raw))
     except (ValueError, UnicodeDecodeError) as e:
         raise ConfigRefused(f"{path} is not valid JSON ({e}); left untouched") from e
     if not isinstance(data, dict):
@@ -692,7 +693,7 @@ def _read_text_strict(path: Path) -> tuple[str | None, bytes | None]:
         return None, None
     try:
         raw = path.read_bytes()
-        return raw.decode("utf-8"), raw
+        return decode_config_bytes(raw), raw
     except (OSError, UnicodeDecodeError) as e:
         raise ConfigRefused(f"cannot read {path} as UTF-8: {e}") from e
 

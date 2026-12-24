@@ -21,10 +21,13 @@ own playbook or a clear empty-but-actionable response.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from mcp_server.paths import get_package_data_dir
 from mcp_server.storage.atomic import read_text_tolerant
+
+_TASK_TYPE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
 def _rules_dir() -> Path:
@@ -117,14 +120,15 @@ def get_playbook(task_type: str) -> dict:
         Dict with task_type, rules (list of {file, content}), token_note.
     """
     task_type = task_type.lower().strip()
-
-    if task_type not in PLAYBOOKS:
-        return {
-            "found": False,
-            "task_type": task_type,
-            "available_task_types": sorted(PLAYBOOKS.keys()),
-            "hint": "Use get_node() for file-specific rules embedded in the context graph.",
-        }
+    not_found = {
+        "found": False,
+        "task_type": task_type,
+        "available_task_types": sorted(PLAYBOOKS.keys()),
+        "hint": "Use get_node() for file-specific rules embedded in the context graph.",
+    }
+    # A task type becomes a directory name below, so it must be a plain name.
+    if not _TASK_TYPE_RE.match(task_type):
+        return not_found
 
     # P0-C (rc.5): project-scoped overrides first, then language-aware default.
     rules: list[dict] = []
@@ -132,7 +136,8 @@ def get_playbook(task_type: str) -> dict:
     seen_filenames: set[str] = set()
 
     # 1. Project-specific overrides (~/.codevira/projects/<slug>/playbooks/<task>/
-    #    OR <project>/.codevira/playbooks/<task>/).
+    #    OR <project>/.codevira/playbooks/<task>/). Any task type may have
+    #    one — promote_skill_to_playbook writes custom ones here.
     for override_dir in _project_playbook_dirs():
         task_dir = override_dir / task_type
         if task_dir.is_dir():
@@ -149,6 +154,9 @@ def get_playbook(task_type: str) -> dict:
                 )
             sources.append(f"project_override({task_dir})")
 
+    if task_type not in PLAYBOOKS and not rules:
+        return not_found
+
     # 2. Bundled defaults — but filter out language-specific rules when the
     #    project's detected language doesn't match.
     # 2026-05-18 v2.1.2 Item 31: per-language variants. For each
@@ -157,7 +165,7 @@ def get_playbook(task_type: str) -> dict:
     # first when the project's language matches. Falls through to the
     # Python-flavoured default for backward compat.
     project_language = _detect_project_language() or "unknown"
-    rule_files = PLAYBOOKS[task_type]
+    rule_files = PLAYBOOKS.get(task_type, [])
     skipped: list[str] = []
     for filename in rule_files:
         if filename in seen_filenames:

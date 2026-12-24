@@ -271,6 +271,30 @@ class TestPromoteSkillToPlaybook:
         assert r["promoted"] is True
         assert r["name"] == "custom-name"
 
+    def test_get_playbook_serves_a_promoted_custom_task_type(
+        self, project: Path
+    ) -> None:
+        """The promise above: once promoted, the procedure is available via
+        get_playbook(task_type). get_playbook used to refuse any task type
+        outside its six bundled names before looking at the project's own."""
+        from mcp_server.tools.playbook import get_playbook
+
+        kid = skills_store.record(name="add-stock-rule", procedure="1. test first")
+        assert skills.promote_skill_to_playbook(kid, task_type="stock_rule")["promoted"]
+        r = get_playbook("stock_rule")
+        assert r["found"] is True
+        assert "test first" in r["rules"][0]["content"]
+
+    def test_get_playbook_refuses_a_path_as_task_type(self, project: Path) -> None:
+        from mcp_server.tools.playbook import get_playbook
+
+        outside = project / ".codevira" / "secret"
+        outside.mkdir(parents=True)
+        (outside / "x.md").write_text("do not serve me")
+        r = get_playbook("../secret")
+        assert r["found"] is False
+        assert "do not serve me" not in str(r)
+
     def test_unknown_skill_rejected(self, project: Path) -> None:
         r = skills.promote_skill_to_playbook("K999999", task_type="commit")
         assert r["promoted"] is False

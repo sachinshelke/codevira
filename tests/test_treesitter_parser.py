@@ -235,6 +235,27 @@ class TestGetSymbolSource:
         assert result["found"] is False
 
 
+class TestUtf8Bom:
+    """Windows editors and PowerShell 5.1 save UTF-8 with a byte-order mark.
+    It must not become part of the first symbol's text."""
+
+    _SRC = "export function hello(name: string) { return name; }\n"
+
+    def _bom_file(self, tmp_path):
+        path = tmp_path / "bom.ts"
+        path.write_bytes(b"\xef\xbb\xbf" + self._SRC.encode("utf-8"))
+        return str(path)
+
+    def test_signature_has_no_bom(self, tmp_path):
+        (sym,) = parse_file(self._bom_file(tmp_path)).symbols
+        assert sym.signature_line == self._SRC.strip()
+
+    def test_symbol_source_has_no_bom(self, tmp_path):
+        result = get_symbol_source(self._bom_file(tmp_path), "hello")
+        assert result["found"] is True
+        assert not result["source"].startswith("\ufeff")
+
+
 # ---------------------------------------------------------------------------
 # Error handling
 # ---------------------------------------------------------------------------

@@ -403,6 +403,129 @@ def _is_revert_unified_diff(diff: str, line_start: int) -> bool:
     return has_range and has_deletion
 
 
+#: A git object name, and nothing that could be read as an option.
+_SHA_RE = _re.compile(r"[0-9a-fA-F]{7,40}")
+
+#: A line shorter than this (``}``, ``pass``, ``else:``) says nothing about a
+#: fix on its own, and the same text sits all over most files.
+_MIN_FIX_LINE_CHARS = 8
+
+_COMMENT_PREFIXES = ("#", "//", "/*", "*", "--", "<!--")
+
+#: (project root, sha, file) -> the fix's lines. Commits never change.
+_added_lines_cache: dict[tuple[str, str, str], frozenset[str]] = {}
+
+
+def _significant(line: str) -> bool:
+    return (
+        len(line) >= _MIN_FIX_LINE_CHARS
+        and not line.startswith(_COMMENT_PREFIXES)
+        and any(ch.isalnum() for ch in line)
+    )
+
+
+def _parse_added_lines(body: str) -> frozenset[str]:
+    added: set[str] = set()
+    removed: set[str] = set()
+    for raw in body.splitlines():
+        if raw.startswith(("+++", "---")):
+            continue
+        if raw.startswith("+"):
+            added.add(raw[1:].strip())
+        elif raw.startswith("-"):
+            removed.add(raw[1:].strip())
+    # A line the commit only moved was not what fixed the bug.
+    return frozenset(line for line in added - removed if _significant(line))
+
+
+def added_lines_by_fix(
+    project_root: Path, file_path: str, shas: list[str]
+) -> dict[str, frozenset[str]]:
+    """The lines each fix commit added to ``file_path``, whitespace-stripped.
+
+    These are the ground truth a quiet revert removes: an edited condition,
+    or a whole-file write that leaves the guard out, keeps the code (and the
+    words) around the fix, so the keyword heuristic cannot see it. One
+    ``git log`` covers every sha not already cached. Comment lines, short
+    lines and lines the commit only moved are left out.
+
+    Never raises: no repo, no git, an unknown or malformed sha all give an
+    empty set for that sha, and the keyword heuristic still runs.
+    """
+    import subprocess
+
+    root_key = str(project_root)
+    result: dict[str, frozenset[str]] = {}
+    missing: list[str] = []
+    for sha in dict.fromkeys(shas):
+        cached = _added_lines_cache.get((root_key, sha, file_path))
+        if cached is not None:
+            result[sha] = cached
+        elif sha and _SHA_RE.fullmatch(sha):
+            missing.append(sha)
+        else:
+            result[sha] = frozenset()
+    if not missing:
+        return result
+
+    parsed: dict[str, frozenset[str]] = {}
+    if (project_root / ".git").exists():
+        try:
+            proc = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(project_root),
+                    "log",
+                    "--no-walk=unsorted",
+                    "--ignore-missing",  # a rebased-away fix must not hide the rest
+                    "-p",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--unified=0",
+                    "--format=%x00%H",
+                    *missing,
+                    "--",
+                    file_path,
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+                check=False,
+            )
+            if proc.returncode == 0:
+                for chunk in proc.stdout.split("\x00")[1:]:
+                    full_sha, _, body = chunk.partition("\n")
+                    for sha in missing:
+                        if full_sha.lower().startswith(sha.lower()):
+                            parsed[sha] = _parse_added_lines(body)
+        except (OSError, subprocess.SubprocessError):
+            parsed = {}
+    for sha in missing:
+        if sha in parsed:  # only what git answered is cached
+            _added_lines_cache[(root_key, sha, file_path)] = parsed[sha]
+        result[sha] = parsed.get(sha, frozenset())
+    return result
+
+
+def removes_fix_lines(proposed_change: str, fix_lines: frozenset[str]) -> bool:
+    """True if a ``--- before / --- after`` change drops a line the fix added.
+
+    A line counts as kept when it is still anywhere in ``after``, so moving or
+    re-indenting the guard is not a revert; editing its text is.
+    """
+    if not fix_lines or not proposed_change:
+        return False
+    match = _EDIT_FORMAT_RE.match(proposed_change)
+    if match is None:
+        return False
+    before = {line.strip() for line in match.group("before").splitlines()}
+    after = {line.strip() for line in match.group("after").splitlines()}
+    return any(line in before and line not in after for line in fix_lines)
+
+
 def _is_revert_edit_format(
     before_block: str, after_block: str, description: str
 ) -> bool:

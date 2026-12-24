@@ -113,38 +113,46 @@ class AntiRegression(Policy):
             # Anti-regression with no diff has nothing to compare.
             return PolicyVerdict.allow()
 
-        # v3.4.0: a full-file Write now carries a whole-file
-        # ``--- before / --- after`` envelope (so decision_lock and
-        # blast_radius can recognize purely-additive writes). The
-        # keyword-overlap revert heuristic below is calibrated for small
-        # Edit hunks; applied to an entire file it is both INEFFECTIVE at
-        # catching real reverts (a real revert REMOVES fix code, lowering
-        # after_hits — which the ``after > before`` test never flags) AND
-        # prone to false positives (any additive overwrite that merely
-        # mentions a fix's keywords more often would block). Pre-v3.4.0
-        # Write carried raw content and this policy no-op'd on it; preserve
-        # that. Edit / MultiEdit (precise hunks) are unaffected. Precise
-        # Write-revert detection is future work (needs line-level fix
-        # comparison, not whole-file keyword counting).
-        if event.tool_name == "Write":
-            return PolicyVerdict.allow()
+        # A full-file Write carries a whole-file ``--- before / --- after``
+        # envelope (v3.4.0). The keyword heuristic is calibrated for small
+        # Edit hunks: over a whole file it misses real reverts (removing fix
+        # code LOWERS the after-count it looks for) and flags additive writes
+        # that merely mention a fix's words. So a Write is judged only by the
+        # line check below, which compares the exact lines the fix added.
+        keyword_changes = (
+            [] if event.tool_name == "Write" else [diff, *self._per_edit_diffs(event)]
+        )
 
         # Stage 4: check each (top-N) fix for revert match
-        from indexer.fix_history import is_revert
+        from indexer.fix_history import is_revert, removes_fix_lines
 
         # Newest fixes first (signals.fixes already returns newest-first
         # per Week-2 SQL ORDER BY).
         candidates = fixes[:_MAX_FIXES_PER_FILE]
-        changes = [diff, *self._per_edit_diffs(event)]
         reverting: list[dict[str, Any]] = []
+        undecided: list[dict[str, Any]] = []
         for fix in candidates:
             try:
-                if any(is_revert(change, fix) for change in changes):
+                if any(is_revert(change, fix) for change in keyword_changes):
                     reverting.append(fix)
+                else:
+                    undecided.append(fix)
             except Exception:  # noqa: BLE001
                 # Per-fix failure (malformed fix record, etc.) MUST NOT
                 # crash evaluation. Skip and continue.
                 continue
+
+        # Stage 5: a quiet revert (the guard's condition edited, or a Write
+        # that leaves it out) keeps the code and words around the fix. The
+        # lines the fix commit added are the ground truth; one git call
+        # reads them for every remaining fix. Joined diff only: a line a
+        # MultiEdit moves between its edits is still in the joined "after".
+        fix_lines = self._fix_lines(event, undecided)
+        for fix in undecided:
+            if removes_fix_lines(
+                diff, fix_lines.get(fix.get("commit_sha") or "", frozenset())
+            ):
+                reverting.append(fix)
 
         if not reverting:
             return PolicyVerdict.allow()
@@ -155,6 +163,25 @@ class AntiRegression(Policy):
             reverting=reverting,
             total_fixes_count=len(fixes),
         )
+
+    @staticmethod
+    def _fix_lines(
+        event: HookEvent, fixes: list[dict[str, Any]]
+    ) -> dict[str, frozenset[str]]:
+        """sha -> lines that fix commit added to the edited file. Never raises."""
+        shas = [f.get("commit_sha") or "" for f in fixes if f.get("commit_sha")]
+        root = event.project_root
+        if not shas or root is None:
+            return {}
+        rel = str(fixes[0].get("file_path") or "")
+        if not rel:
+            return {}
+        try:
+            from indexer.fix_history import added_lines_by_fix
+
+            return added_lines_by_fix(root, rel, shas)
+        except Exception:  # noqa: BLE001 — the keyword verdicts above still stand
+            return {}
 
     @staticmethod
     def _per_edit_diffs(event: HookEvent) -> list[str]:

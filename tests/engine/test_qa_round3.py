@@ -160,9 +160,10 @@ class TestHookFastPath:
     @staticmethod
     def _bash_path() -> str:
         """Find bash. macOS has it at /bin/bash; Linux usually /bin/bash too."""
-        import shutil
 
-        return shutil.which("bash") or "/bin/bash"
+        from tests._bash import BASH
+
+        return BASH or "/bin/bash"
 
     def _hook_env(self) -> dict[str, str]:
         """Build a minimal env that includes a working PATH for bash + codevira."""

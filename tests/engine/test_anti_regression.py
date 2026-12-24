@@ -856,3 +856,69 @@ class TestEdgeCases:
         event = _make_event(target=target, tool_name="Write", proposed_diff=None)
         verdict = policy.evaluate(event, signals)
         assert verdict.is_allowing()
+
+
+class TestQuietRevert:
+    """Undoing a fix without deleting it outright: the condition is edited,
+    or a whole-file write leaves the guard out. The keyword heuristic misses
+    both, because the surrounding code (and its words) stays. The lines the
+    fix commit added are the ground truth."""
+
+    @pytest.fixture
+    def repo(self, tmp_path):
+        from tests.engine._fix_repo import make_fix_repo
+
+        return make_fix_repo(tmp_path / "repo")
+
+    def _verdict(self, repo, tool_name, tool_input):
+        from mcp_server.engine.wiring._diff_envelope import synthesize_proposed_diff
+        from tests.engine._fix_repo import fix_record
+
+        root, sha = repo
+        target = root / "stock.py"
+        tool_input = {"file_path": str(target), **tool_input}
+        event = HookEvent(
+            event_type=EventType.PRE_TOOL_USE,
+            project_root=root,
+            tool_name=tool_name,
+            tool_input=tool_input,
+            target_file=target,
+            proposed_diff=synthesize_proposed_diff(tool_name, tool_input, target),
+        )
+        signals = _FakeSignals(fixes_for={target: [fix_record(sha)]})
+        return AntiRegression().evaluate(event, signals)
+
+    def test_disabling_the_guard_condition_blocks(self, repo):
+        from tests.engine._fix_repo import GUARD
+
+        edit = {
+            "old_string": GUARD,
+            "new_string": GUARD.replace("qty:", "qty and False:"),
+        }
+        assert self._verdict(repo, "Edit", edit).is_blocking()
+
+    def test_a_write_that_leaves_the_guard_out_blocks(self, repo):
+        from tests.engine._fix_repo import BEFORE_FIX
+
+        content = BEFORE_FIX + "\n\ndef restock(qty, n):\n    return qty + n\n"
+        assert self._verdict(repo, "Write", {"content": content}).is_blocking()
+
+    def test_a_write_that_keeps_the_guard_is_allowed(self, repo):
+        from tests.engine._fix_repo import AFTER_FIX
+
+        content = AFTER_FIX + "\n\ndef restock(qty, n):\n    return qty + n\n"
+        assert self._verdict(repo, "Write", {"content": content}).is_allowing()
+
+    def test_editing_code_the_fix_did_not_add_is_allowed(self, repo):
+        edit = {
+            "old_string": "    return qty - count\n",
+            "new_string": "    return max(qty - count, 0)\n",
+        }
+        assert self._verdict(repo, "Edit", edit).is_allowing()
+
+    def test_reindenting_the_guard_is_allowed(self, repo):
+        from tests.engine._fix_repo import GUARD
+
+        indented = "".join("    " + line for line in GUARD.splitlines(keepends=True))
+        edit = {"old_string": GUARD, "new_string": "    if True:\n" + indented}
+        assert self._verdict(repo, "Edit", edit).is_allowing()

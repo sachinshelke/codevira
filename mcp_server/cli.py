@@ -2751,6 +2751,7 @@ def cmd_untrack(
         _antigravity_write_targets,
         _claude_config_path,
         _claude_desktop_config_path,
+        _claude_desktop_write_targets,
         _claude_global_config_path,
         _cursor_config_path,
         _cursor_global_config_path,
@@ -2789,10 +2790,11 @@ def cmd_untrack(
             surfaces.append(per_project(root))
         except Exception:  # noqa: BLE001
             pass
-    try:
-        surfaces.extend(_antigravity_write_targets())
-    except Exception:  # noqa: BLE001
-        pass
+    for many in (_antigravity_write_targets, _claude_desktop_write_targets):
+        try:
+            surfaces.extend(many())
+        except Exception:  # noqa: BLE001
+            pass
 
     # De-dup while preserving order.
     seen: set[str] = set()
@@ -2895,7 +2897,7 @@ def cmd_clean(
     from mcp_server.paths import get_global_home
     from mcp_server.ide_inject import (
         _claude_global_config_path,
-        _claude_desktop_config_path,
+        _claude_desktop_write_targets,
         _cursor_global_config_path,
         _windsurf_global_config_path,
         _antigravity_config_path,
@@ -2945,7 +2947,7 @@ def cmd_clean(
     # 2. IDE configs
     ide_configs = [
         ("Claude Code global", _claude_global_config_path()),
-        ("Claude Desktop", _claude_desktop_config_path()),
+        *(("Claude Desktop", p) for p in _claude_desktop_write_targets()),
         ("Cursor global", _cursor_global_config_path()),
         ("Windsurf global", _windsurf_global_config_path()),
         ("Antigravity", _antigravity_config_path()),

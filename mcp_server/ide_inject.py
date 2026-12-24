@@ -312,6 +312,36 @@ def _claude_desktop_windows_config_path() -> Path:
     return classic
 
 
+def _claude_desktop_write_targets() -> list[Path]:
+    r"""Every Claude Desktop config to write, the one the app reads first.
+
+    Windows can hold both the classic ``%APPDATA%\Claude`` config and a Store
+    build's (after switching installers, or with both installed). Only the
+    installed build's is read, and which one that is cannot be told from the
+    files, so each config that already exists is written. Elsewhere, or when
+    the config path was pointed somewhere else, there is one target.
+    """
+    primary = _claude_desktop_config_path()
+    if sys.platform != "win32":
+        return [primary]
+    name = "claude_desktop_config.json"
+    home = Path.home()
+    appdata = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+    local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    standard = [
+        *sorted(
+            d / name for d in local.glob("Claude-Data/*") if "claude_" in d.name.lower()
+        ),
+        appdata / "Claude" / name,
+        *sorted(
+            d / name for d in local.glob("Packages/*Claude_*/LocalCache/Roaming/Claude")
+        ),
+    ]
+    if primary not in standard:
+        return [primary]
+    return [primary, *(p for p in standard if p != primary and p.is_file())]
+
+
 def _cursor_config_path(project_root: Path) -> Path:
     return project_root / ".cursor" / "mcp.json"
 
@@ -1113,8 +1143,7 @@ def _inject_claude_desktop(
       - Does NOT support 'cwd' — must use '--project-dir' arg
       - Requires the FULL absolute binary path (not just 'codevira')
     """
-    config_path = _claude_desktop_config_path()
-    existing = _read_json_safe(config_path)
+    targets = _claude_desktop_write_targets()
 
     # Always use --project-dir for Claude Desktop (no cwd support)
     server_config = _build_server_config(
@@ -1137,9 +1166,12 @@ def _inject_claude_desktop(
     from mcp_server.register_all import slug
 
     server_name = slug(str(project_root))
-    merged = _merge_mcp_config(existing, server_name, server_config)
-    _write_json_safe(config_path, merged)
-    return str(config_path)
+    for config_path in targets:
+        merged = _merge_mcp_config(
+            _read_json_safe(config_path), server_name, server_config
+        )
+        _write_json_safe(config_path, merged)
+    return str(targets[0])
 
 
 def _inject_cursor(project_root: Path, cmd_path: str, python_exe: str) -> str | None:
@@ -1501,8 +1533,7 @@ def inject_global_claude_desktop(cmd_path: str, python_exe: str) -> str | None:
     but ``_mcp_config_path_for()`` had no case for ``claude_desktop``,
     so the wizard silently skipped it.
     """
-    config_path = _claude_desktop_config_path()
-    existing = _read_json_safe(config_path)
+    targets = _claude_desktop_write_targets()
 
     is_python_fallback = cmd_path == python_exe
     # v3.1.0 M1: origin.ide stamp included in the literal so mypy
@@ -1521,9 +1552,12 @@ def inject_global_claude_desktop(cmd_path: str, python_exe: str) -> str | None:
             "env": {"CODEVIRA_IDE": "claude_desktop"},
         }
 
-    merged = _merge_mcp_config(existing, "codevira", server_config)
-    _write_json_safe(config_path, merged)
-    return str(config_path)
+    for config_path in targets:
+        merged = _merge_mcp_config(
+            _read_json_safe(config_path), "codevira", server_config
+        )
+        _write_json_safe(config_path, merged)
+    return str(targets[0])
 
 
 def inject_global_cursor(cmd_path: str, python_exe: str) -> str | None:

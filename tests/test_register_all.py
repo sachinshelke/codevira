@@ -295,7 +295,7 @@ class TestRegisterAllEndToEnd:
         desktop.write_text(json.dumps({"mcpServers": {}}))
 
         monkeypatch.setattr(ra, "_claude_global_config_path", lambda: cc)
-        monkeypatch.setattr(ra, "_claude_desktop_config_path", lambda: desktop)
+        monkeypatch.setattr(ra, "_claude_desktop_write_targets", lambda: [desktop])
         monkeypatch.setattr(ra, "_antigravity_write_targets", lambda: [])
         monkeypatch.setattr(
             ra, "_resolve_command", lambda: ("/bin/codevira", "/usr/bin/python")

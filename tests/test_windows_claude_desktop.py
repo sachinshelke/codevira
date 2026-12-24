@@ -96,3 +96,75 @@ def test_leak_guard_watches_the_store_configs(tmp_path):
     older = _write(_package_dir(local) / CONFIG)
 
     assert {store, older} <= set(_config_files(tmp_path))
+
+
+# ── both builds' configs on one machine ─────────────────────────────────────
+# A machine that moved from the classic installer to the Store build (or has
+# both) holds two configs, and only the installed build's is read. Writing one
+# and guessing wrong left Claude Desktop with no codevira server; every write
+# and removal now reaches each existing config.
+
+
+def _both(dirs):
+    roaming, local = dirs
+    store = _write(local / "Claude-Data" / "claude_pzs8sxrjxfjjc" / CONFIG)
+    classic = _write(roaming / "Claude" / CONFIG)
+    return store, classic
+
+
+def _servers(path):
+    import json
+
+    return json.loads(path.read_text(encoding="utf-8")).get("mcpServers", {})
+
+
+def test_write_targets_lists_every_existing_config_store_first(dirs):
+    store, classic = _both(dirs)
+
+    assert ide_inject._claude_desktop_write_targets() == [store, classic]
+
+
+def test_one_config_means_one_target(dirs):
+    roaming, _ = dirs
+    classic = _write(roaming / "Claude" / CONFIG)
+
+    assert ide_inject._claude_desktop_write_targets() == [classic]
+
+
+def test_per_project_setup_reaches_both_configs(dirs, tmp_path):
+    store, classic = _both(dirs)
+    project = tmp_path / "proj"
+    project.mkdir()
+
+    ide_inject._inject_claude_desktop(project, "codevira", "python")
+
+    assert _servers(store) and _servers(store) == _servers(classic)
+
+
+def test_global_setup_reaches_both_configs(dirs):
+    store, classic = _both(dirs)
+
+    ide_inject.inject_global_claude_desktop("codevira", "python")
+
+    assert "codevira" in _servers(store) and "codevira" in _servers(classic)
+
+
+def test_daemon_setup_has_a_surface_per_config(dirs, tmp_path):
+    from mcp_server import setup_daemon
+
+    store, classic = _both(dirs)
+    ctx = setup_daemon.Ctx.__new__(setup_daemon.Ctx)  # surfaces only read paths here
+
+    paths = [s.path for s in setup_daemon._desktop_surfaces(str(tmp_path), ctx)]
+
+    assert paths == [store, classic]
+
+
+def test_a_redirected_config_path_is_the_only_target(dirs, tmp_path, monkeypatch):
+    """Callers (and tests) that point the config elsewhere must not also have
+    the standard configs written behind their back."""
+    _both(dirs)
+    elsewhere = tmp_path / "elsewhere" / CONFIG
+    monkeypatch.setattr(ide_inject, "_claude_desktop_config_path", lambda: elsewhere)
+
+    assert ide_inject._claude_desktop_write_targets() == [elsewhere]

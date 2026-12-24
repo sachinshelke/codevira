@@ -42,7 +42,7 @@ from mcp_server._relpath import to_posix
 from mcp_server.paths import is_ephemeral_project_path, is_invalid_project_root
 from mcp_server.ide_inject import (
     _antigravity_write_targets,
-    _claude_desktop_config_path,
+    _claude_desktop_write_targets,
     _claude_global_config_path,
     _read_json_safe,
     _resolve_command,
@@ -353,15 +353,12 @@ def register_all(
         # Claude Code nests under projects.<path>.mcpServers, so only the
         # matching project's server loads — fan-out is correct here.
         ("Claude Code", _claude_global_config_path(), "claude_code", SCOPE_PER_PROJECT),
-        # Claude Desktop's map is flat AND it is the one client with
-        # per-tool-call project binding, so it gets exactly one entry.
-        (
-            "Claude Desktop",
-            _claude_desktop_config_path(),
-            "claude_desktop",
-            SCOPE_SINGLE_DYNAMIC,
-        ),
     ]
+    # Claude Desktop's map is flat AND it is the one client with per-tool-call
+    # project binding, so it gets exactly one entry per config file (Windows
+    # may hold both the classic and a Store build's config).
+    for cfg in _claude_desktop_write_targets():
+        surfaces.append(("Claude Desktop", cfg, "claude_desktop", SCOPE_SINGLE_DYNAMIC))
     for cfg in _antigravity_write_targets():
         # Antigravity is flat too, but has no dynamic binding
         # (_maybe_bind_from_tool_path is gated on claude_desktop), so a single

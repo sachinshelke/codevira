@@ -471,9 +471,18 @@ def _antigravity_surfaces(root: str, ctx: Ctx) -> list[Surface]:
 
 
 def _desktop_surfaces(root: str, ctx: Ctx) -> list[Surface]:
+    # Windows may hold the classic and a Store build's config; each one that
+    # exists gets the same change (see _claude_desktop_write_targets).
+    return [
+        s
+        for path in _ide._claude_desktop_write_targets()
+        for s in _desktop_surface(path, root, ctx)
+    ]
+
+
+def _desktop_surface(path: Path, root: str, ctx: Ctx) -> list[Surface]:
     from mcp_server.register_all import slug
 
-    path = _ide._claude_desktop_config_path()
     name = _pinned_key(_peek(path).get("mcpServers") or {}, root, slug(root))
 
     def apply(d: dict) -> list[dict]:

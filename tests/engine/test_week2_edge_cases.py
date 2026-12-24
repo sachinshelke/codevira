@@ -415,6 +415,36 @@ class TestGitFixDetection:
         assert feature_records == []
         assert docs_records == []
 
+    def test_scan_records_every_file_of_a_multi_file_fix(self, git_project):
+        """With ``-z``, git separates a commit's file names with NUL, not
+        newline. Parsing them as one line stored ``a.py\\x00b.py`` as a single
+        path, so no lookup of either file ever found the fix."""
+        (git_project / "stock.py").write_text("def remove(): pass\n")
+        (git_project / "test_stock.py").write_text("def test(): pass\n")
+        subprocess.run(
+            ["git", "-C", str(git_project), "add", "stock.py", "test_stock.py"],
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(git_project),
+                "commit",
+                "-qm",
+                "fix: refuse negative stock",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        result = scan_git_log(git_project)
+        assert result["fixes_recorded"] == 4  # 1 + 1 + 2
+        for f in ("stock.py", "test_stock.py"):
+            records = lookup(git_project, f)
+            assert len(records) == 1, f
+            assert "refuse negative stock" in records[0]["description"]
+
     def test_scan_idempotent(self, git_project):
         # First scan
         first = scan_git_log(git_project)

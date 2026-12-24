@@ -661,10 +661,12 @@ def scan_git_log(
             continue
         sha = parts[0].strip()
         rest = parts[1]
-        # rest = "subject\nfile1\nfile2\n..."
-        subject_and_files = rest.split("\n")
-        subject = subject_and_files[0].strip()
-        files = [f.strip() for f in subject_and_files[1:] if f.strip()]
+        # rest = "subject\nfile1\x00file2\x00..." — with -z git ends each
+        # file name with NUL, so a multi-file commit's names must be split on
+        # NUL too, or they are recorded as one path no lookup ever matches.
+        subject, _, file_part = rest.partition("\n")
+        subject = subject.strip()
+        files = [f.strip() for f in _re.split(r"[\x00\n]", file_part) if f.strip()]
 
         if not sha or not subject:
             continue

@@ -32,10 +32,30 @@ memory could be written to the wrong place or without a lock.
 - The git commit guard now blocks changes to locked files with non-English names (any platform).
 - Editor configs and Claude Code settings saved with a byte-order mark are read. One that is
   not UTF-8 is left alone; before, an editor config like that was overwritten (any platform).
+- Configs saved as UTF-16 (Windows PowerShell 5.1's default) are read and written back as UTF-8.
+- Every Claude Desktop config on the machine is written (classic, Microsoft Store, `Claude-Data`).
+- Hook input that starts with a byte-order mark is parsed; before, a locked edit got through.
+- Source files saved with a byte-order mark are indexed (Python and every tree-sitter language).
+- Antigravity edits carry their old and new text to the engine, so anti-regression fires there.
+- `codevira daemon stop` asks the daemon again before killing it.
+- The daemon's log check no longer prints a warning every few seconds when the log is missing.
+- The per-call project check stays under 1 ms where `realpath` is slow.
+- The release hook and its tests run on Windows (Git Bash, `python` when `python3` is the Store stub).
+
+### Fixed (any platform)
+
+- Anti-regression now blocks an edit or a whole-file write that removes or disables a line a
+  `fix:` commit added (e.g. `if x:` → `if False and x:`), not only deleting the fix outright.
+- Anti-regression judges each part of a multi-part edit, so one part can't hide a deleted fix.
+- A `fix:` commit touching several files is recorded for each file.
+- A blocked Claude Code edit no longer ends Claude's turn (`continue: false` was sent with the deny).
+- `init --dry-run` writes nothing.
+- `get_playbook` reads task types promoted with `promote_skill_to_playbook`.
 
 ### Added
 
-- `codevira daemon install` creates a Task Scheduler sign-in task on Windows.
+- `codevira daemon install` creates a Task Scheduler sign-in task on Windows. It runs the new
+  `codevira daemon supervise`, which restarts the daemon after a crash and stops with `daemon stop`.
 - Setup finds the Claude Desktop config used by the Microsoft Store build.
 - A Windows job in CI.
 

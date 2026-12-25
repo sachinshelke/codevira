@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -53,7 +54,10 @@ def root_uri_to_path(uri: str | None) -> Path | None:
         parsed = urlparse(s)
         netloc = parsed.netloc
         path = unquote(parsed.path)
-        if netloc and netloc.lower() != "localhost":
+        if re.match(r"[A-Za-z]:", netloc):
+            # file://C:\... or file://C:/... (a drive letter is not a host).
+            path = netloc + path
+        elif netloc and netloc.lower() != "localhost":
             # UNC: file://host/share/... -> //host/share/... (keep the host).
             path = f"//{netloc}{path}"
         elif len(path) >= 3 and path[0] == "/" and path[1].isalpha() and path[2] == ":":

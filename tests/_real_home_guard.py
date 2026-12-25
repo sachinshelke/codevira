@@ -29,7 +29,15 @@ def real_home() -> Path:
 
 
 def _config_files(home: Path) -> list[Path]:
+    local = home / "AppData" / "Local"
+    store = [
+        *local.glob("Claude-Data/*/claude_desktop_config.json"),
+        *local.glob(
+            "Packages/*Claude_*/LocalCache/Roaming/Claude/claude_desktop_config.json"
+        ),
+    ]
     return [
+        *sorted(store),
         home / ".claude.json",
         home / ".cursor" / "mcp.json",
         home / ".gemini" / "config" / "mcp_config.json",
@@ -42,6 +50,7 @@ def _config_files(home: Path) -> list[Path]:
         / "Claude"
         / "claude_desktop_config.json",
         home / ".config" / "Claude" / "claude_desktop_config.json",
+        home / "AppData" / "Roaming" / "Claude" / "claude_desktop_config.json",
     ]
 
 

@@ -21,6 +21,7 @@ from collections import Counter
 from pathlib import Path
 
 from indexer.exclusions import prune_dirnames
+from mcp_server.storage.atomic import read_text_tolerant
 
 try:
     import pathspec
@@ -256,7 +257,7 @@ def load_gitignore_spec(project_root: Path) -> "pathspec.PathSpec | None":
         if ".gitignore" in files:
             rel_dir = Path(root).relative_to(project_root)
             try:
-                content = (Path(root) / ".gitignore").read_text(errors="replace")
+                content = read_text_tolerant(Path(root) / ".gitignore")
             except OSError:
                 continue
 

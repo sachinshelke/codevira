@@ -58,6 +58,16 @@ class TestRecordAndLookup:
         assert len(records) == 2
         assert records[0]["description"] == "second"  # newest first
 
+    def test_same_clock_tick_still_returns_newest_first(self, project, monkeypatch):
+        """Windows' clock steps every ~15 ms, so two fixes can share a time."""
+        monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+        record_fix(project, "src/x.py", 1, 1, "first", source="manual")
+        record_fix(project, "src/x.py", 2, 2, "second", source="manual")
+        assert [r["description"] for r in lookup(project, "src/x.py")] == [
+            "second",
+            "first",
+        ]
+
     def test_lookup_unrelated_file_returns_empty(self, project):
         record_fix(project, "src/a.py", 1, 1, "fix", source="manual")
         assert lookup(project, "src/b.py") == []
@@ -125,3 +135,36 @@ class TestIsRevertHeuristic:
         }
         diff = "@@ -10,3 +10,1 @@\n-fixed\n+broken\n"
         assert is_revert(diff, fix_dict) is True
+
+
+class TestAddedLinesByFix:
+    """The lines a fix commit added are what a quiet revert removes."""
+
+    def test_reads_the_lines_the_fix_added(self, tmp_path):
+        from indexer.fix_history import added_lines_by_fix
+        from tests.engine._fix_repo import GUARD_LINES, make_fix_repo
+
+        repo, sha = make_fix_repo(tmp_path / "repo")
+
+        # The comment line it also added says nothing about the fix.
+        assert added_lines_by_fix(repo, "stock.py", [sha]) == {sha: GUARD_LINES}
+
+    def test_unknown_or_unsafe_shas_give_nothing(self, tmp_path):
+        from indexer.fix_history import added_lines_by_fix
+        from tests.engine._fix_repo import GUARD_LINES, make_fix_repo
+
+        repo, sha = make_fix_repo(tmp_path / "repo")
+
+        gone, unsafe = "0" * 40, "--output=x"
+        result = added_lines_by_fix(repo, "stock.py", [gone, unsafe, "", sha])
+
+        assert result[gone] == result[unsafe] == result[""] == frozenset()
+        assert result[sha] == GUARD_LINES  # a missing commit hides nothing else
+        assert not (repo / "x").exists()
+
+    def test_not_a_repo_gives_nothing(self, tmp_path):
+        from indexer.fix_history import added_lines_by_fix
+
+        assert added_lines_by_fix(tmp_path, "stock.py", ["a" * 40]) == {
+            "a" * 40: frozenset()
+        }

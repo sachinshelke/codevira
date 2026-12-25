@@ -38,6 +38,7 @@ from typing import Iterator
 
 import pytest
 
+from mcp_server import claude_hook_entries
 from mcp_server import setup_wizard
 from mcp_server.setup_wizard import (
     SetupStep,
@@ -188,7 +189,11 @@ class TestNoHooks:
         kinds = {s.kind for s in plan.steps}
         assert "hook" not in kinds
 
-    def test_install_hooks_includes_all_5_events(self, isolated: Path):
+    def test_install_hooks_includes_all_5_events(
+        self, isolated: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # The POSIX shape; Windows is covered by tests/test_windows_hooks.py.
+        monkeypatch.setattr(claude_hook_entries, "uses_exec_form", lambda: False)
         plan = build_setup_plan(
             isolated,
             detected_ides=("claude",),
@@ -913,7 +918,9 @@ class TestClaudeCodeRegistrationIsPerProject:
 
     def test_writes_a_project_dir_pinned_scoped_entry(self, isolated: Path):
         cj = self._run(isolated)
-        proj = (cj.get("projects") or {}).get(str(isolated)) or {}
+        from mcp_server.ide_inject import claude_project_key
+
+        proj = (cj.get("projects") or {}).get(claude_project_key(isolated)) or {}
         cv = {
             k: v
             for k, v in (proj.get("mcpServers") or {}).items()

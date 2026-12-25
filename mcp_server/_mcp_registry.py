@@ -32,6 +32,8 @@ import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+from mcp_server import _procs
+from mcp_server.storage.atomic import read_text_tolerant
 
 logger = logging.getLogger(__name__)
 
@@ -45,20 +47,12 @@ def _entry_path(pid: int) -> Path:
 
 
 def _pid_alive(pid: int) -> bool:
-    """True if a process with this pid exists. POSIX-only (good enough)."""
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        # pid exists but belongs to another user; treat as alive so we
-        # don't sweep something we can't actually verify.
-        return True
-    except OSError:
-        return False
+    """True if a process with this pid exists.
+
+    A pid owned by another user counts as alive, so we don't sweep something
+    we can't verify.
+    """
+    return _procs.pid_alive(pid)
 
 
 def register(*, transport: str, project_root: Path | str | None = None) -> Path | None:
@@ -91,7 +85,7 @@ def register(*, transport: str, project_root: Path | str | None = None) -> Path 
     except Exception:
         # Last-ditch direct write; never block startup on registry I/O.
         try:
-            path.write_text(json.dumps(entry, indent=2))
+            path.write_text(json.dumps(entry, indent=2), encoding="utf-8")
         except OSError:
             return None
     return path
@@ -138,7 +132,7 @@ def list_running() -> list[dict]:
         return out
     for path in sorted(d.glob("*.json")):
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(read_text_tolerant(path))
         except (OSError, json.JSONDecodeError):
             continue
         out.append(data)

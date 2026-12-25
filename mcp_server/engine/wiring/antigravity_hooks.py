@@ -177,6 +177,13 @@ def _translate(raw: dict[str, Any]) -> tuple[dict[str, Any], Any]:
                 tool_input["file_path"] = args[k]
                 break
 
+    # Carry the edit's old/new text across in Claude's shape, so the engine
+    # builds a before/after diff (anti-regression and the additive-edit
+    # guards need it). Only for file-editing tools: run_command also has a
+    # ``Target`` arg, and it is a command, not file text.
+    if cc_tool_name in ("Edit", "Write"):
+        cc_tool_name = _translate_edit_text(cc_tool_name, args, tool_input)
+
     # Working directory: Antigravity gives workspacePaths (array); take the
     # first. Falls back to any singular field, else cwd via _build_event.
     ws = raw.get("workspacePaths")
@@ -195,6 +202,89 @@ def _translate(raw: dict[str, Any]) -> tuple[dict[str, Any], Any]:
     if cwd:
         translated["cwd"] = cwd
     return translated, EventType.PRE_TOOL_USE
+
+
+# Antigravity's edit tools name the old/new text differently across versions
+# (tool schemas in the language_server binary): ReplacementChunks /
+# Edits lists of {TargetContent|Target, ReplacementContent|Replacement}, or
+# one such pair at the top level. write_to_file sends CodeContent (newer:
+# Content), with Append=true meaning "add to the end".
+_OLD_KEYS: tuple[str, ...] = ("TargetContent", "targetContent", "Target", "target")
+_NEW_KEYS: tuple[str, ...] = (
+    "ReplacementContent",
+    "replacementContent",
+    "Replacement",
+    "replacement",
+)
+_LIST_KEYS: tuple[str, ...] = (
+    "ReplacementChunks",
+    "replacementChunks",
+    "Edits",
+    "edits",
+)
+_CONTENT_KEYS: tuple[str, ...] = ("CodeContent", "codeContent", "Content", "content")
+
+
+def _first_str(d: dict[str, Any], keys: tuple[str, ...]) -> str | None:
+    for k in keys:
+        v = d.get(k)
+        if isinstance(v, str):
+            return v
+    return None
+
+
+def _edit_pairs(args: dict[str, Any]) -> list[tuple[str, str]]:
+    """Return the (old, new) text pairs an Antigravity edit carries."""
+    for k in _LIST_KEYS:
+        chunks = args.get(k)
+        if isinstance(chunks, str):
+            # The schema asks for an array, but models sometimes send a string.
+            try:
+                chunks = json.loads(chunks)
+            except ValueError:
+                continue
+        if isinstance(chunks, dict):
+            chunks = [chunks]
+        if not isinstance(chunks, list):
+            continue
+        pairs = []
+        for c in chunks:
+            if not isinstance(c, dict):
+                continue
+            old, new = _first_str(c, _OLD_KEYS), _first_str(c, _NEW_KEYS)
+            if old is not None and new is not None:
+                pairs.append((old, new))
+        if pairs:
+            return pairs
+    old, new = _first_str(args, _OLD_KEYS), _first_str(args, _NEW_KEYS)
+    return [(old, new)] if old is not None and new is not None else []
+
+
+def _translate_edit_text(
+    cc_tool_name: str, args: dict[str, Any], tool_input: dict[str, Any]
+) -> str:
+    """Fill ``tool_input`` with Claude-shaped edit text; return the tool name.
+
+    One pair → ``Edit`` (old_string/new_string); several → ``MultiEdit``
+    (edits); whole-file content → ``Write`` (content); an append → ``Edit``
+    from "" (a pure addition). Leaves the input alone when nothing is found,
+    so the engine behaves as before (no diff).
+    """
+    pairs = _edit_pairs(args)
+    if len(pairs) == 1:
+        tool_input["old_string"], tool_input["new_string"] = pairs[0]
+        return "Edit"
+    if pairs:
+        tool_input["edits"] = [{"old_string": o, "new_string": n} for o, n in pairs]
+        return "MultiEdit"
+    content = _first_str(args, _CONTENT_KEYS)
+    if content is None:
+        return cc_tool_name
+    if args.get("Append") is True or args.get("append") is True:
+        tool_input["old_string"], tool_input["new_string"] = "", content
+        return "Edit"
+    tool_input["content"] = content
+    return "Write"
 
 
 def _verdict_to_response(verdict: Any) -> dict[str, Any]:

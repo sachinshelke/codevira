@@ -36,7 +36,7 @@ class TestMCPCallToolWiresEngine:
         """Static check: server.call_tool must import pre_call."""
         server_src = (
             Path(__file__).parent.parent.parent / "mcp_server" / "server.py"
-        ).read_text()
+        ).read_text(encoding="utf-8")
         assert (
             "from mcp_server.engine.wiring.mcp_dispatch import pre_call" in server_src
         )
@@ -48,7 +48,7 @@ class TestMCPCallToolWiresEngine:
         """Static check: server.call_tool must import + invoke post_call."""
         server_src = (
             Path(__file__).parent.parent.parent / "mcp_server" / "server.py"
-        ).read_text()
+        ).read_text(encoding="utf-8")
         assert (
             "from mcp_server.engine.wiring.mcp_dispatch import post_call" in server_src
         )
@@ -101,7 +101,7 @@ class TestMCPCallToolWiresEngine:
         """
         server_src = (
             Path(__file__).parent.parent.parent / "mcp_server" / "server.py"
-        ).read_text()
+        ).read_text(encoding="utf-8")
         lines = server_src.splitlines()
         # Find the line with the pre_call invocation
         pre_idx = next(
@@ -153,16 +153,17 @@ class TestHookFastPath:
         for hook in self.HOOKS:
             path = self.HOOK_DIR / hook
             assert path.exists(), f"Hook script missing: {hook}"
-            content = path.read_text()
+            content = path.read_text(encoding="utf-8")
             assert "CODEVIRA_ENGINE" in content, f"{hook} missing fast path"
             assert '"0"' in content, f"{hook} missing 0 check"
 
     @staticmethod
     def _bash_path() -> str:
         """Find bash. macOS has it at /bin/bash; Linux usually /bin/bash too."""
-        import shutil
 
-        return shutil.which("bash") or "/bin/bash"
+        from tests._bash import BASH
+
+        return BASH or "/bin/bash"
 
     def _hook_env(self) -> dict[str, str]:
         """Build a minimal env that includes a working PATH for bash + codevira."""
@@ -183,6 +184,7 @@ class TestHookFastPath:
             input="",
             capture_output=True,
             text=True,
+            encoding="utf-8",
             env=self._hook_env(),
             timeout=5,
         )
@@ -242,7 +244,7 @@ class TestSizeCapDocsMatch:
     def test_spec_documents_actual_value(self):
         spec = (
             Path(__file__).parent.parent.parent / "docs" / "heroes" / "00-engine.md"
-        ).read_text()
+        ).read_text(encoding="utf-8")
         # After spec update, must mention either 100 KB or 100,000 bytes.
         # If still says 10 MB, doc drift remains.
         has_correct = (

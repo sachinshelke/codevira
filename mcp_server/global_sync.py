@@ -18,6 +18,7 @@ doesn't happen this session.
 from __future__ import annotations
 
 import logging
+from mcp_server.storage.atomic import read_text_tolerant
 
 logger = logging.getLogger(__name__)
 
@@ -112,8 +113,7 @@ def _get_project_language() -> str | None:
         config_path = get_data_dir() / "config.yaml"
         if not config_path.is_file():
             return None
-        with open(config_path) as f:
-            config = yaml.safe_load(f) or {}
+        config = yaml.safe_load(read_text_tolerant(config_path)) or {}
         project = config.get("project", config)
         return project.get("language")
     except Exception as exc:  # noqa: BLE001

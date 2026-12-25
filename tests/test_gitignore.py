@@ -295,7 +295,7 @@ class TestDiscoverSourceFiles:
     def test_basic_discovery(self, tmp_path):
         _make_files(tmp_path, ["src/main.py", "src/util.py", "tests/test_main.py"])
         files = discover_source_files(tmp_path)
-        rel = [str(f.relative_to(tmp_path)) for f in files]
+        rel = [f.relative_to(tmp_path).as_posix() for f in files]
         assert "src/main.py" in rel
         assert "src/util.py" in rel
         assert "tests/test_main.py" in rel
@@ -363,7 +363,7 @@ class TestDiscoverSourceFiles:
             tmp_path,
             config_overrides={"watched_dirs": ["src"]},
         )
-        paths_str = [str(f.relative_to(tmp_path)) for f in files]
+        paths_str = [f.relative_to(tmp_path).as_posix() for f in files]
         assert any("src/main.py" == p for p in paths_str)
         assert not any("tests" in p for p in paths_str)
         assert not any("docs" in p for p in paths_str)
@@ -407,7 +407,7 @@ class TestDiscoverSourceFiles:
             tmp_path,
             config_overrides={"watched_dirs": ["src"]},
         )
-        rel = [str(f.relative_to(tmp_path)) for f in files]
+        rel = [f.relative_to(tmp_path).as_posix() for f in files]
         assert "src/main.py" in rel
         # srclib should NOT be included (unless it happens to match prefix)
         # This tests the startswith guard
@@ -534,7 +534,7 @@ class TestChaosGitignore:
         _make_files(tmp_path, [deep_path, "a/b/c/d/e/f/g/h/util.py"])
 
         files = discover_source_files(tmp_path)
-        rel = [str(f.relative_to(tmp_path)) for f in files]
+        rel = [f.relative_to(tmp_path).as_posix() for f in files]
         assert deep_path in rel
         assert "a/b/c/d/e/f/g/h/util.py" in rel
 

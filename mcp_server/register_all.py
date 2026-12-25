@@ -38,10 +38,11 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from mcp_server.paths import is_invalid_project_root
+from mcp_server._relpath import to_posix
+from mcp_server.paths import is_ephemeral_project_path, is_invalid_project_root
 from mcp_server.ide_inject import (
     _antigravity_write_targets,
-    _claude_desktop_config_path,
+    _claude_desktop_write_targets,
     _claude_global_config_path,
     _read_json_safe,
     _resolve_command,
@@ -74,7 +75,10 @@ _JUNK_FRAGMENTS = (
 
 
 def _is_junk(path: str) -> bool:
-    return any(frag in path for frag in _JUNK_FRAGMENTS)
+    if any(frag in to_posix(path) for frag in _JUNK_FRAGMENTS):
+        return True
+    # The temp fragments above never match %TEMP%, so ask about it directly.
+    return os.name == "nt" and is_ephemeral_project_path(Path(path))
 
 
 def slug(project: str) -> str:
@@ -284,11 +288,20 @@ def _rewrite_surface(
 
     added = 0
     if scope == SCOPE_PER_PROJECT:
+        from mcp_server.ide_inject import claude_project_key
+
         projmap = data.setdefault("projects", {})
         for p in projects:
-            servers = projmap.setdefault(p, {}).setdefault("mcpServers", {})
-            if _daemon_pinned(servers):
+            key = claude_project_key(p)
+            # Any spelling of this project's path, so a daemon entry written
+            # under an older one is still seen.
+            if any(
+                _daemon_pinned(pd.get("mcpServers") or {})
+                for k, pd in projmap.items()
+                if (k == key or _same(k, p)) and isinstance(pd, dict)
+            ):
                 continue  # this project is on the shared daemon: keep it
+            servers = projmap.setdefault(key, {}).setdefault("mcpServers", {})
             servers[slug(p)] = _named_entry(cmd_path, python_exe, p, ide)
             added += 1
     elif scope == SCOPE_SINGLE_DYNAMIC:
@@ -340,15 +353,12 @@ def register_all(
         # Claude Code nests under projects.<path>.mcpServers, so only the
         # matching project's server loads — fan-out is correct here.
         ("Claude Code", _claude_global_config_path(), "claude_code", SCOPE_PER_PROJECT),
-        # Claude Desktop's map is flat AND it is the one client with
-        # per-tool-call project binding, so it gets exactly one entry.
-        (
-            "Claude Desktop",
-            _claude_desktop_config_path(),
-            "claude_desktop",
-            SCOPE_SINGLE_DYNAMIC,
-        ),
     ]
+    # Claude Desktop's map is flat AND it is the one client with per-tool-call
+    # project binding, so it gets exactly one entry per config file (Windows
+    # may hold both the classic and a Store build's config).
+    for cfg in _claude_desktop_write_targets():
+        surfaces.append(("Claude Desktop", cfg, "claude_desktop", SCOPE_SINGLE_DYNAMIC))
     for cfg in _antigravity_write_targets():
         # Antigravity is flat too, but has no dynamic binding
         # (_maybe_bind_from_tool_path is gated on claude_desktop), so a single

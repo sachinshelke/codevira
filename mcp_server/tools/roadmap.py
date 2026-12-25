@@ -26,6 +26,7 @@ import yaml
 from mcp_server.paths import get_data_dir, get_project_root
 from mcp_server.storage import atomic
 from mcp_server.storage import paths as storage_paths
+from mcp_server.storage.atomic import read_text_tolerant
 
 # True on a thread while it holds the roadmap lock (the lock is not re-entrant).
 _lock_state = threading.local()
@@ -221,8 +222,7 @@ def _load_roadmap() -> dict:
             return stub
         _save_roadmap(stub)
         return stub
-    with open(roadmap_file) as f:
-        raw_data = yaml.safe_load(f) or {}
+    raw_data = yaml.safe_load(read_text_tolerant(roadmap_file)) or {}
 
     normalized = _normalize_roadmap(raw_data)
     if normalized != raw_data:

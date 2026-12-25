@@ -59,6 +59,7 @@ def sdist_names(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
         [sys.executable, "-m", "build", "--sdist", "--outdir", str(out), str(REPO)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=600,
     )
     if proc.returncode != 0:
@@ -85,7 +86,7 @@ class TestTheShippedSuiteIsRunnable:
     def test_ships_the_whole_tree_not_a_subset(self, sdist_names: set[str]) -> None:
         """A count, so a future narrowing of the glob cannot pass quietly."""
         on_disk = {
-            str(p.relative_to(REPO))
+            p.relative_to(REPO).as_posix()
             for p in (REPO / "tests").rglob("*.py")
             if "__pycache__" not in p.parts
         }

@@ -36,6 +36,7 @@ def _run(args: list[str], home: Path, stdin: str = "") -> subprocess.CompletedPr
         input=stdin,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
 
 
@@ -73,6 +74,7 @@ class TestPruneIsSafe:
             cwd=REPO,
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         assert r.returncode == 0
         assert "--dry-run" in r.stdout

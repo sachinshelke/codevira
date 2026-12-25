@@ -30,6 +30,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
+from mcp_server.storage.atomic import read_text_tolerant
 
 
 def _set_project_dir_early(args: list[str]) -> Path | None:
@@ -185,7 +186,7 @@ def cmd_init() -> None:
             entry = ".codevira/"
             needs_add = True
             if gitignore.exists():
-                content = gitignore.read_text()
+                content = read_text_tolerant(gitignore)
                 if ".codevira" in content:
                     needs_add = False
             if needs_add:
@@ -194,9 +195,9 @@ def cmd_init() -> None:
                     end="",
                     flush=True,
                 )
-                with open(gitignore, "a") as f:
+                with open(gitignore, "a", encoding="utf-8") as f:
                     if gitignore.exists() and gitignore.stat().st_size > 0:
-                        existing = gitignore.read_text()
+                        existing = read_text_tolerant(gitignore)
                         if not existing.endswith("\n"):
                             f.write("\n")
                     f.write(f"\n# Codevira — auto-generated, do not commit\n{entry}\n")
@@ -251,8 +252,7 @@ def cmd_init() -> None:
     if pkg_config_example.exists():
         shutil.copy(pkg_config_example, config_path)
         # Merge project section on top
-        with open(config_path) as f:
-            base = yaml.safe_load(f) or {}
+        base = yaml.safe_load(read_text_tolerant(config_path)) or {}
         base.update(config)
         atomic_write_text(
             config_path,
@@ -354,7 +354,7 @@ def cmd_init() -> None:
 
             # Backup existing hook if it exists and is not ours
             if hook_path.exists():
-                existing = hook_path.read_text()
+                existing = read_text_tolerant(hook_path)
                 if "codevira" not in existing.lower():
                     hook_path.rename(hook_path.with_suffix(".bak"))
 
@@ -513,27 +513,26 @@ def cmd_init() -> None:
     cmd_path, python_exe = _resolve_command()
     project_path = str(cwd)
 
-    is_python_fallback = cmd_path == python_exe
     print()
     print("  For other AI tools, add this to their MCP config:")
     print()
-    print("  {")
-    print('    "mcpServers": {')
-    print('      "codevira": {')
-    if is_python_fallback:
-        print(f'        "command": "{python_exe}",')
-        print(
-            f'        "args": ["-m", "mcp_server", "--project-dir", "{project_path}"]'
-        )
-    else:
-        print(f'        "command": "{cmd_path}",')
-        print(f'        "args": ["--project-dir", "{project_path}"]')
-    print("      }")
-    print("    }")
-    print("  }")
+    for line in _mcp_config_snippet(cmd_path, python_exe, project_path).splitlines():
+        print(f"  {line}")
     print()
     print("  Verify: ask your agent to call get_roadmap()")
     print()
+
+
+def _mcp_config_snippet(cmd_path: str, python_exe: str, project_path: str) -> str:
+    """The copy-paste ``mcpServers`` block. ``json.dumps`` escapes the
+    backslashes of Windows paths, which hand-built strings did not."""
+    import json
+
+    args = ["--project-dir", project_path]
+    if cmd_path == python_exe:  # no codevira binary: run the module
+        args = ["-m", "mcp_server", *args]
+    entry = {"command": cmd_path, "args": args}
+    return json.dumps({"mcpServers": {"codevira": entry}}, indent=2)
 
 
 #: How long `codevira index` waits for another process's reindex. Bounded because
@@ -696,6 +695,16 @@ def cmd_serve(
 
 
 def main() -> None:
+    from mcp_server._console import ensure_utf8_streams
+
+    ensure_utf8_streams()
+
+    # Claude Code runs this on every edit: skip building the whole parser.
+    if sys.argv[1:3] == ["engine", "hook"] and len(sys.argv) == 4:
+        from mcp_server.hook_runner import run as run_hook
+
+        sys.exit(run_hook(sys.argv[3]))
+
     # Pre-parse --project-dir before argparse so we can initialize paths early.
     raw_args = sys.argv[1:]
     project_dir = _set_project_dir_early(raw_args)
@@ -955,7 +964,10 @@ def main() -> None:
     for _name, _help in (
         ("start", "Start the daemon in the background (idempotent)"),
         ("restart", "Restart the daemon (also picks up an upgraded codevira)"),
-        ("install", "macOS: install a launchd agent that keeps the daemon running"),
+        (
+            "install",
+            "Start the daemon at login (macOS launchd agent, Windows logon task)",
+        ),
     ):
         _p = daemon_sub.add_parser(_name, help=_help)
         _p.add_argument(
@@ -970,13 +982,25 @@ def main() -> None:
             default=10.0,
             help="Seconds to wait for the daemon to answer (default: 10)",
         )
+    _p = daemon_sub.add_parser(
+        "supervise",
+        help="Run the daemon and restart it if it crashes (what the Windows "
+        "logon task runs; `daemon stop` ends it)",
+    )
+    _p.add_argument("--port", type=int, default=7117)
+    _p.add_argument(
+        "--delay",
+        type=float,
+        default=10.0,
+        help="Seconds to wait before restarting a crashed daemon (default: 10)",
+    )
     _p = daemon_sub.add_parser("stop", help="Stop the daemon gracefully")
     _p.add_argument("--timeout", type=float, default=10.0)
     _p = daemon_sub.add_parser(
         "status", help="Show whether the daemon runs (exit 0 running, 3 stopped)"
     )
     _p.add_argument("--json", action="store_true", help="Machine-readable output")
-    daemon_sub.add_parser("uninstall", help="macOS: remove the launchd agent")
+    daemon_sub.add_parser("uninstall", help="Stop starting the daemon at login")
     daemon_sub.add_parser("token", help="Print the bearer token (for client setup)")
     _p = daemon_sub.add_parser(
         "rotate-token",
@@ -1896,6 +1920,16 @@ def main() -> None:
         help="Install the codevira pre-commit hook into this repo "
         "(.git/hooks/pre-commit). Preserves any existing hook.",
     )
+    hook_parser = engine_sub.add_parser(
+        "hook",
+        help="Run a Claude Code hook directly, with the bash wrapper's "
+        "fail-open rules (what Windows registers)",
+    )
+    hook_parser.add_argument(
+        "event_type",
+        help="Claude Code event name (PreToolUse, PostToolUse, SessionStart, "
+        "UserPromptSubmit, Stop)",
+    )
     handle_parser = engine_sub.add_parser(
         "handle",
         help="Process a Claude Code lifecycle hook event from stdin",
@@ -2009,7 +2043,23 @@ def main() -> None:
         # entry, so it — not just the v2.2 scaffold below — has to know this is
         # a team init, or it writes the very line that breaks `--shared`.
         cmd_init._shared = getattr(args, "shared", False)  # type: ignore[attr-defined]
-        cmd_init()
+        # The legacy bootstrap has no preview mode: it creates the data dir,
+        # builds the index and writes editor configs. A dry run must skip it
+        # and say what it would have done; the scaffold below previews itself.
+        if getattr(args, "dry_run", False):
+            print()
+            print("  [dry-run] A real `codevira init` would also:")
+            print("    • create this project's data dir under ~/.codevira/projects/")
+            print("    • build the code index")
+            if cmd_init._no_inject:  # type: ignore[attr-defined]
+                print("    • skip editor MCP configs (--no-inject)")
+            else:
+                print(
+                    "    • add codevira to the MCP config of every detected AI tool "
+                    "(pass --no-inject to skip)"
+                )
+        else:
+            cmd_init()
         # v2.2.0: scaffold .codevira/ (in-repo storage layer).
         # v3.0.0: -y/--yes always passes through (init has always run
         # non-interactively for the .codevira/ scaffold; the only
@@ -2369,26 +2419,19 @@ def main() -> None:
             from mcp_server.engine.wiring.git_hooks import install_hook
 
             sys.exit(install_hook())
+        if engine_action == "hook":
+            from mcp_server.hook_runner import run as run_hook
+
+            sys.exit(run_hook(args.event_type))
         if engine_action == "handle":
             # Register every Hero policy that ships enabled-by-default.
             # Without this, the hook runs the engine but ZERO policies
             # are registered → every edit gets ALLOW silently. (Week-4
             # R2 #5 caught this — same class of "silent wiring miss"
             # as Week-1 R3.)
-            try:
-                from mcp_server.engine import register_default_policies
+            from mcp_server.hook_runner import register_policies
 
-                register_default_policies()
-            except Exception:
-                pass  # never let policy registration break the hook
-            # Auto-register the engine sprint's demo policy when the
-            # env var is set (acceptance-test harness; not used in prod).
-            try:
-                from mcp_server.engine.demo_policy import maybe_register as _maybe_demo
-
-                _maybe_demo()
-            except Exception:
-                pass  # never let demo policy registration break the hook
+            register_policies()
             if getattr(args, "ide", "claude") == "antigravity":
                 from mcp_server.engine.wiring import antigravity_hooks
 
@@ -2720,6 +2763,7 @@ def cmd_untrack(
         _antigravity_write_targets,
         _claude_config_path,
         _claude_desktop_config_path,
+        _claude_desktop_write_targets,
         _claude_global_config_path,
         _cursor_config_path,
         _cursor_global_config_path,
@@ -2758,10 +2802,11 @@ def cmd_untrack(
             surfaces.append(per_project(root))
         except Exception:  # noqa: BLE001
             pass
-    try:
-        surfaces.extend(_antigravity_write_targets())
-    except Exception:  # noqa: BLE001
-        pass
+    for many in (_antigravity_write_targets, _claude_desktop_write_targets):
+        try:
+            surfaces.extend(many())
+        except Exception:  # noqa: BLE001
+            pass
 
     # De-dup while preserving order.
     seen: set[str] = set()
@@ -2864,7 +2909,7 @@ def cmd_clean(
     from mcp_server.paths import get_global_home
     from mcp_server.ide_inject import (
         _claude_global_config_path,
-        _claude_desktop_config_path,
+        _claude_desktop_write_targets,
         _cursor_global_config_path,
         _windsurf_global_config_path,
         _antigravity_config_path,
@@ -2914,7 +2959,7 @@ def cmd_clean(
     # 2. IDE configs
     ide_configs = [
         ("Claude Code global", _claude_global_config_path()),
-        ("Claude Desktop", _claude_desktop_config_path()),
+        *(("Claude Desktop", p) for p in _claude_desktop_write_targets()),
         ("Cursor global", _cursor_global_config_path()),
         ("Windsurf global", _windsurf_global_config_path()),
         ("Antigravity", _antigravity_config_path()),
@@ -2972,11 +3017,15 @@ def cmd_clean(
     # `setup` installs them; `clean` now removes them. Single complete
     # uninstall path.
     hooks_dir = Path.home() / ".claude" / "hooks"
-    if hooks_dir.is_dir():
+    from mcp_server.claude_hook_entries import codevira_hooks_in
+
+    registered = codevira_hooks_in(Path.home() / ".claude" / "settings.json")
+    if hooks_dir.is_dir() or registered:
         codevira_hooks = sorted(hooks_dir.glob("codevira-*.sh"))
-        if codevira_hooks:
+        if codevira_hooks or registered:
             print(
                 f"    • ~/.claude/hooks/codevira-*.sh ({len(codevira_hooks)} script(s))"
+                f" and {len(registered)} settings.json hook(s)"
             )
 
             def _remove_hooks():
@@ -3011,7 +3060,7 @@ def cmd_clean(
                 try:
                     import json
 
-                    meta = json.loads(meta_file.read_text())
+                    meta = json.loads(read_text_tolerant(meta_file))
                     project_path = Path(meta.get("original_path", ""))
                     if project_path.exists():
                         _collect_project_cleanup(project_path, actions)
@@ -3100,7 +3149,7 @@ def _collect_project_cleanup(project_path: Path, actions: list) -> None:
     hook = project_path / ".git" / "hooks" / "post-commit"
     if hook.exists():
         try:
-            content = hook.read_text()
+            content = read_text_tolerant(hook)
             if "codevira" in content.lower() or "Codevira" in content:
                 print(f"    • {name}/.git/hooks/post-commit")
                 # Check if hook has backup
@@ -3285,7 +3334,7 @@ def _cmd_clean_orphans(dry_run: bool = False, yes: bool = False) -> None:
     if projects_dir.exists():
         for meta_file in sorted(projects_dir.glob("*/metadata.json")):
             try:
-                meta = json.loads(meta_file.read_text())
+                meta = json.loads(read_text_tolerant(meta_file))
                 original_path = meta.get("original_path", "")
                 if not original_path:
                     continue
@@ -3483,7 +3532,7 @@ def _cmd_clean_legacy_only(dry_run: bool = False, yes: bool = False) -> None:
     if projects_dir.exists():
         for meta_file in projects_dir.glob("*/metadata.json"):
             try:
-                meta = json.loads(meta_file.read_text())
+                meta = json.loads(read_text_tolerant(meta_file))
                 project_path = Path(meta.get("original_path", ""))
                 if project_path.exists():
                     backup = project_path / ".codevira.migrated"

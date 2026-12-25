@@ -165,7 +165,8 @@ class TestGetOrCreateToken:
         _get_or_create_token()
         token_path = tmp_path / "http_bearer_token"
         mode = stat.S_IMODE(os.stat(token_path).st_mode)
-        assert mode == 0o600
+        if os.name != "nt":  # Windows has no POSIX mode bits
+            assert mode == 0o600
 
     def test_empty_token_file_regenerates(self, tmp_path, monkeypatch):
         """If the token file exists but is empty, a new token is generated."""

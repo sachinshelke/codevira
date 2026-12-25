@@ -46,10 +46,13 @@ touch points behind. This command sweeps all of them.
 
 from __future__ import annotations
 
+from mcp_server._textenc import read_config_text
 import shutil
 import sys
 from pathlib import Path
 from typing import IO
+
+from mcp_server import claude_hook_entries
 
 
 def cmd_uninstall(
@@ -193,7 +196,7 @@ def _build_uninstall_plan(*, keep_data: bool) -> dict:
         try:
             import json as _json
 
-            data = _json.loads(claude_settings.read_text(encoding="utf-8"))
+            data = _json.loads(read_config_text(claude_settings))
             hooks = data.get("hooks", {}) or {}
             # Detect codevira-tagged hook entries
             has_codevira_hook = False
@@ -206,8 +209,7 @@ def _build_uninstall_plan(*, keep_data: bool) -> dict:
                     for matcher in hook_def.get("hooks", []) or []:
                         if not isinstance(matcher, dict):
                             continue
-                        cmd = str(matcher.get("command") or "")
-                        if "codevira-" in cmd:
+                        if claude_hook_entries.is_codevira_hook(matcher):
                             has_codevira_hook = True
                             break
             if has_codevira_hook:
@@ -415,7 +417,7 @@ def _remove_claude_hook_entries(path: Path) -> bool:
     """
     import json as _json
 
-    data = _json.loads(path.read_text(encoding="utf-8"))
+    data = _json.loads(read_config_text(path))
     hooks = data.get("hooks") or {}
     modified = False
     for event_name in list(hooks.keys()):
@@ -429,11 +431,7 @@ def _remove_claude_hook_entries(path: Path) -> bool:
                 continue
             matchers = hook_def.get("hooks", []) or []
             new_matchers = [
-                m
-                for m in matchers
-                if not (
-                    isinstance(m, dict) and "codevira-" in str(m.get("command") or "")
-                )
+                m for m in matchers if not claude_hook_entries.is_codevira_hook(m)
             ]
             if len(new_matchers) != len(matchers):
                 modified = True

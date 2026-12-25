@@ -141,6 +141,7 @@ def run_codevira(
         cwd=str(cwd),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=timeout,
         env={**os.environ},  # propagate isolated_home from the test
     )

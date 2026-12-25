@@ -41,6 +41,7 @@ def _child_module_path(cwd: Path) -> str:
         cwd=str(cwd),
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert out.returncode == 0, out.stderr
     return out.stdout.strip().splitlines()[-1]
@@ -71,6 +72,7 @@ class TestSubprocessesUseTheWorkingTree:
             cwd=str(tmp_path),
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         assert out.returncode == 0, out.stderr
         assert out.stdout.strip().splitlines()[-1] == "True"
@@ -95,6 +97,7 @@ class TestTheIsolationThatDependsOnIt:
             cwd=str(tmp_path),
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         assert out.returncode == 0, out.stderr
         resolved = Path(out.stdout.strip().splitlines()[-1])

@@ -27,6 +27,10 @@ import tempfile as _tempfile  # noqa: E402
 
 os.environ["CODEVIRA_DAEMON_LABEL"] = f"com.codevira.daemon.pytest-{os.getpid()}"
 os.environ["CODEVIRA_LAUNCH_AGENTS_DIR"] = _tempfile.mkdtemp(prefix="cv-launchagents-")
+# Windows: no test may create or delete a real scheduled task.
+os.environ["CODEVIRA_SCHTASKS"] = os.path.join(
+    os.environ["CODEVIRA_LAUNCH_AGENTS_DIR"], "no-real-schtasks.exe"
+)
 
 # ---------------------------------------------------------------------------
 # Isolate the global home for SUBPROCESSES too.
@@ -182,6 +186,26 @@ if not _ts_available:
         import indexer as _indexer_pkg
 
         _indexer_pkg.treesitter_parser = _fake_ts
+
+# ---------------------------------------------------------------------------
+# Windows ignores $HOME: Path.home() reads %USERPROFILE%. Dozens of tests
+# isolate themselves with monkeypatch.setenv("HOME", ...), which on Windows
+# silently left them reading and writing the developer's REAL profile. Mirror
+# the redirect so a test means the same thing on every OS.
+# ---------------------------------------------------------------------------
+if sys.platform == "win32":
+    _setenv = pytest.MonkeyPatch.setenv
+
+    def _setenv_with_profile(self, name, value, prepend=None):
+        _setenv(self, name, value, prepend)
+        if name == "HOME":
+            _setenv(self, "USERPROFILE", value, prepend)
+            # Editor configs live here on Windows, not under HOME. A test that
+            # moves home must not keep writing the real Claude Desktop config.
+            _setenv(self, "APPDATA", os.path.join(value, "AppData", "Roaming"))
+            _setenv(self, "LOCALAPPDATA", os.path.join(value, "AppData", "Local"))
+
+    pytest.MonkeyPatch.setenv = _setenv_with_profile
 
 import mcp_server.paths as paths  # noqa: E402 — must follow stub install
 

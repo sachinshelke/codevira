@@ -17,6 +17,7 @@ from pathlib import Path
 
 
 from mcp_server import register_all as ra
+from mcp_server.ide_inject import claude_project_key
 
 
 class TestSlug:
@@ -261,8 +262,8 @@ class TestDiscoveryNestedExclusion:
 
         disc = ra.discover_projects(extra_scan_roots=[str(tmp_path / "Projects")])
         assert lh in disc.projects and udap in disc.projects
-        assert any("packages/db" in p for p in disc.nested_excluded)
-        assert not any("packages/db" in p for p in disc.projects)
+        assert any("packages/db" in Path(p).as_posix() for p in disc.nested_excluded)
+        assert not any("packages/db" in Path(p).as_posix() for p in disc.projects)
 
 
 class TestRegisterAllEndToEnd:
@@ -294,7 +295,7 @@ class TestRegisterAllEndToEnd:
         desktop.write_text(json.dumps({"mcpServers": {}}))
 
         monkeypatch.setattr(ra, "_claude_global_config_path", lambda: cc)
-        monkeypatch.setattr(ra, "_claude_desktop_config_path", lambda: desktop)
+        monkeypatch.setattr(ra, "_claude_desktop_write_targets", lambda: [desktop])
         monkeypatch.setattr(ra, "_antigravity_write_targets", lambda: [])
         monkeypatch.setattr(
             ra, "_resolve_command", lambda: ("/bin/codevira", "/usr/bin/python")
@@ -310,7 +311,8 @@ class TestRegisterAllEndToEnd:
         assert slugs == {"codevira-lh", "codevira-udap"}
 
         ccd = json.loads(cc.read_text())
-        assert ccd["projects"][lh]["mcpServers"]["codevira-lh"]["args"] == [
+        lh_key = claude_project_key(lh)
+        assert ccd["projects"][lh_key]["mcpServers"]["codevira-lh"]["args"] == [
             "--project-dir",
             lh,
         ]

@@ -407,6 +407,20 @@ class TestExtractImportsPythonEdgeCases:
         assert isinstance(result, list)
         assert any("helper.py" in p for p in result)
 
+    def test_file_saved_with_a_utf8_bom_still_yields_its_imports(self, project_env):
+        """Windows PowerShell 5.1 (Set-Content/Out-File -Encoding utf8) and
+        some editors save UTF-8 with a byte-order mark. ast.parse rejects the
+        U+FEFF it decodes to, so such a file lost every import."""
+        project, data_dir, db = project_env
+        _get_project_config.cache_clear()
+        src = project / "src"
+        src.mkdir(exist_ok=True)
+        (src / "helper.py").write_text("def help(): pass\n")
+        app_file = src / "main.py"
+        app_file.write_bytes(b"\xef\xbb\xbffrom src.helper import help\n")
+        result = _extract_imports_python(str(app_file), str(project))
+        assert any("helper.py" in p for p in result)
+
 
 # ---------------------------------------------------------------------------
 # D000124: tsconfig path-alias (@/…) import resolution

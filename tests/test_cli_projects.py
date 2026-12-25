@@ -21,6 +21,7 @@ These tests pin the contract:
 
 from __future__ import annotations
 
+import os
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -260,11 +261,19 @@ class TestResilience:
 
 
 class TestEphemeralDetection:
+    @pytest.mark.skipif(
+        os.name == "nt",
+        reason="Windows has no /tmp or /private/var; %TEMP% is covered below",
+    )
     def test_pytest_tmp_dir_is_ephemeral(self) -> None:
         assert is_ephemeral_project_path(
             Path("/private/var/folders/xx/pytest-of-sachin/pytest-3/proj")
         )
 
+    @pytest.mark.skipif(
+        os.name == "nt",
+        reason="Windows has no /tmp or /private/var; %TEMP% is covered below",
+    )
     def test_tmp_scratch_is_ephemeral(self) -> None:
         assert is_ephemeral_project_path(Path("/tmp/cv-dev-abc123/proj"))
 

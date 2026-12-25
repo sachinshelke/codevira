@@ -42,6 +42,7 @@ from mcp_server.paths import (
     get_project_root,
     project_root_exists,
 )
+from mcp_server.storage.atomic import read_text_tolerant
 
 CODEVIRA_DIR_NAME = ".codevira"
 DEFAULT_TRACKING_MODE = "hint"
@@ -146,7 +147,7 @@ def _global_config_mode() -> str | None:
     except ImportError:
         return None
     try:
-        data = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        data = yaml.safe_load(read_text_tolerant(cfg_path)) or {}
     except (OSError, yaml.YAMLError):
         return None
     if not isinstance(data, dict):

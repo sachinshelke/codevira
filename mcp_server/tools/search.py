@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from mcp_server._relpath import to_posix
 
 # 4.0.1: removed this module's own `_get_db()` + the SQLiteGraph/get_data_dir
 # imports that fed it. Every tool in this file goes through
@@ -561,6 +562,7 @@ def get_history(
 
     from mcp_server.storage import decisions_store
 
+    file_path = to_posix(file_path)
     result = decisions_store.list_all(
         limit=limit,
         since=since,

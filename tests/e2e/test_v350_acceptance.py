@@ -360,6 +360,7 @@ class TestOutcomeClassifierUnified:
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             env=env,
         )
 
@@ -501,6 +502,7 @@ class TestReleaseCoherence:
             cwd=str(_REPO_ROOT),
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=30,
         )
         assert result.returncode == 0, (

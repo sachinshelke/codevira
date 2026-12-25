@@ -15,7 +15,8 @@ Safety rules, each tested:
   * A daemon whose version differs from the installed package (an upgrade) is
     restarted by ``start`` / ``ensure_daemon_running``; ``status`` only reports.
   * With the launchd agent installed, launchd owns the process: start/stop go
-    through ``launchctl`` so KeepAlive does not fight us.
+    through ``launchctl`` so KeepAlive does not fight us. The Windows logon
+    task only runs ``daemon start``, so start/stop stay with this module.
 
 ``ensure_daemon_running`` is the one call other code (the stdio connector)
 should use: it returns a small info dict, never prints, and raises
@@ -28,14 +29,13 @@ import contextlib
 import json
 import os
 import secrets
-import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
-from mcp_server import egress
+from mcp_server import _procs, egress
 from mcp_server.daemon import (
     DEFAULT_PORT,
     daemon_dir,
@@ -47,6 +47,8 @@ from mcp_server.daemon_service import ServiceCtl, ServiceError, log_path
 
 DEFAULT_TIMEOUT_S = 10.0
 _POLL_S = 0.1
+#: Health checks / stop requests tried before `stop` falls back to killing.
+_STOP_ATTEMPTS = 3
 
 #: Children this process spawned, so a dead one is reaped (a zombie still
 #: answers ``kill(pid, 0)``).
@@ -89,28 +91,12 @@ def pid_alive(pid: int) -> bool:
             _children.pop(pid, None)
             return False
         return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True  # exists, owned by someone else
-    except OSError:
-        return False
-    return True
+    return _procs.pid_alive(pid)
 
 
 def _is_daemon_process(pid: int) -> bool:
-    """Does ``ps`` show ``pid`` running a codevira daemon? (Health-less check.)"""
-    try:
-        out = subprocess.run(
-            ["ps", "-p", str(pid), "-o", "command="],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return False
+    """Is ``pid`` running a codevira daemon? (Health-less check.)"""
+    out = _procs.command_line(pid)
     return "daemon" in out and ("mcp_server" in out or "codevira" in out)
 
 
@@ -178,6 +164,7 @@ def status(service: ServiceCtl | None = None) -> dict[str, Any]:
         "running": run is not None,
         "installed_version": installed_version(),
         "agent_supported": svc.supported,
+        "agent_kind": svc.kind,
         "agent_installed": svc.installed(),
         "agent_loaded": svc.loaded() if svc.installed() else False,
         "log": str(log_path()),
@@ -243,16 +230,17 @@ def _spawn(port: int, timeout: float) -> dict[str, Any]:
     env["PYTHONPATH"] = os.pathsep.join(
         p for p in (pkg_root, env.get("PYTHONPATH", "")) if p
     )
+    python = _procs.python_executable(env)
     with open(log, "ab") as out:
         child = subprocess.Popen(
-            [sys.executable, "-m", "mcp_server", "daemon", "run", "--port", str(port)],
+            [python, "-m", "mcp_server", "daemon", "run", "--port", str(port)],
             stdin=subprocess.DEVNULL,
             stdout=out,
             stderr=out,
             cwd=str(get_global_home()),
             env=env,
-            start_new_session=True,
             close_fds=True,
+            **_procs.detached_popen_kwargs(),
         )
     _children[child.pid] = child
     deadline = time.monotonic() + timeout
@@ -318,7 +306,7 @@ def start(
             f"/health. Run `codevira daemon stop`, then start again."
         )
 
-    if svc.installed():
+    if svc.supervises and svc.installed():
         try:
             if svc.loaded():
                 svc.kickstart()
@@ -342,21 +330,42 @@ def start(
 
 
 def _signal_and_wait(pid: int, timeout: float) -> None:
-    with contextlib.suppress(ProcessLookupError):
-        os.kill(pid, signal.SIGTERM)
+    _procs.terminate(pid)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if not pid_alive(pid):
             return
         time.sleep(_POLL_S)
-    with contextlib.suppress(ProcessLookupError):
-        os.kill(pid, signal.SIGKILL)
+    _procs.terminate(pid, force=True)
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
         if not pid_alive(pid):
             return
         time.sleep(_POLL_S)
-    raise DaemonError(f"Process {pid} would not exit even after SIGKILL.")
+    raise DaemonError(f"Process {pid} would not exit even when forced.")
+
+
+def _ask_to_shut_down(port: int) -> bool:
+    """Ask the daemon to exit by itself, so buffered records are written."""
+    try:
+        with egress.open_loopback(
+            f"http://127.0.0.1:{port}/shutdown",
+            data=b"",
+            headers={"Authorization": f"Bearer {get_or_create_token()}"},
+            timeout=5,
+        ):
+            return True
+    except egress.LoopbackError:  # an older daemon has no such route
+        return False
+
+
+def _gone_within(pid: int, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while pid_alive(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(_POLL_S)
+    return True
 
 
 def stop(
@@ -366,7 +375,7 @@ def stop(
     svc = _service(service)
     result: dict[str, Any] = {"stopped": False, "pid": None, "note": "not running"}
 
-    if svc.installed() and svc.loaded():
+    if svc.supervises and svc.installed() and svc.loaded():
         # launchd would restart a signalled process; unload the agent instead.
         info = read_info()
         svc.bootout()
@@ -381,6 +390,14 @@ def stop(
             "`codevira daemon start`)",
         )
 
+    if sys.platform == "win32":
+        # A supervisor (the logon task) restarts a daemon that exits; this
+        # tells it the exit is a stop. Left alone, a later supervisor clears it.
+        from mcp_server.daemon_supervisor import request_stop
+
+        with contextlib.suppress(OSError):
+            request_stop()
+
     info = read_info()
     if info is None:
         clear_stale_info()  # garbage file, if any
@@ -392,6 +409,14 @@ def stop(
         return result
 
     health = probe(info["port"])
+    if sys.platform == "win32":
+        # A busy machine can make one /health outlast its 2 s timeout, and a
+        # miss here means killing a daemon that could have finished its writes.
+        for _ in range(_STOP_ATTEMPTS - 1):
+            if (health is not None and health.get("pid") == pid) or not pid_alive(pid):
+                break
+            time.sleep(_POLL_S)
+            health = probe(info["port"])
     verified = (health is not None and health.get("pid") == pid) or _is_daemon_process(
         pid
     )
@@ -405,7 +430,19 @@ def stop(
         )
         return result
 
-    _signal_and_wait(pid, timeout)
+    # Windows has no signal that lets the daemon finish its work, so ask it
+    # first. The token goes only to a port that answered as this daemon.
+    asked = False
+    if sys.platform == "win32" and health is not None and health.get("pid") == pid:
+        for _ in range(_STOP_ATTEMPTS):
+            if _ask_to_shut_down(info["port"]):
+                asked = True
+                break
+            if not pid_alive(pid):
+                break  # it heard an earlier request whose reply was lost
+            time.sleep(_POLL_S)
+    if not (asked and _gone_within(pid, timeout)) and pid_alive(pid):
+        _signal_and_wait(pid, timeout)
     with contextlib.suppress(OSError):
         cur = read_info()
         if cur is None or cur.get("pid") == pid:
@@ -419,7 +456,7 @@ def _restart_running(
 ) -> dict[str, Any]:
     old_pid = run["pid"]
     port = run["port"]
-    if svc.installed() and svc.loaded():
+    if svc.supervises and svc.installed() and svc.loaded():
         try:
             svc.kickstart()
         except ServiceError as exc:
@@ -429,6 +466,21 @@ def _restart_running(
             raise DaemonError(
                 f"launchd restarted the daemon but it did not answer within "
                 f"{timeout:g}s. See {log_path()}."
+            )
+        return {**new, "action": "restarted"}
+    from mcp_server.daemon_supervisor import RESTART_DELAY_S, supervisor_pid
+
+    if sys.platform == "win32" and supervisor_pid() is not None:
+        # Under the logon task's supervisor: let the daemon exit WITHOUT the
+        # stop marker and the supervisor starts it again (kickstart, above).
+        if not (_ask_to_shut_down(port) and _gone_within(old_pid, timeout)):
+            _signal_and_wait(old_pid, timeout)
+        new = _wait_healthy(timeout + RESTART_DELAY_S, not_pid=old_pid)
+        if new is None:
+            raise DaemonError(
+                f"The daemon stopped but its supervisor did not start it again "
+                f"within {timeout + RESTART_DELAY_S:g}s. See {log_path()}, or run "
+                f"`codevira daemon start`."
             )
         return {**new, "action": "restarted"}
     stop(timeout, svc)
@@ -508,9 +560,12 @@ def install(
 def uninstall(service: ServiceCtl | None = None) -> bool:
     svc = _service(service)
     try:
-        return svc.uninstall()
+        removed = svc.uninstall()
     except ServiceError as exc:
         raise DaemonError(str(exc)) from exc
+    if removed and not svc.supervises:
+        stop(service=svc)  # launchd stops it when unloaded; a logon task does not
+    return removed
 
 
 def token() -> str:

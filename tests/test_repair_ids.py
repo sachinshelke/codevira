@@ -152,6 +152,7 @@ class TestInstallMergeDriver:
             ["git", "-C", str(repo), "config", "--get", "merge.codevira-jsonl.driver"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         assert "codevira merge-driver" in got.stdout
 
@@ -182,6 +183,7 @@ class TestInstallMergeDriver:
             ["git", "-C", str(repo), "diff", "--cached", "--name-only"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         assert ".gitattributes" in staged.stdout, (
             ".gitattributes must be staged so teammates inherit the mapping"

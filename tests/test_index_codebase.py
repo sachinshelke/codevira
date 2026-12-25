@@ -1138,6 +1138,7 @@ class TestIndexerMainEntry:
         fake_home.mkdir()
         env = dict(os.environ)
         env["HOME"] = str(fake_home)
+        env["USERPROFILE"] = str(fake_home)  # what Windows reads
         # PYTHONPATH so subprocess can import indexer / mcp_server modules.
         proj_root = self._project_root()
         env["PYTHONPATH"] = str(proj_root) + os.pathsep + env.get("PYTHONPATH", "")
@@ -1145,6 +1146,7 @@ class TestIndexerMainEntry:
             [sys.executable, "-m", "indexer.index_codebase", "--full"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             cwd=str(fake_home),
             env=env,
             timeout=30,
@@ -1172,6 +1174,7 @@ class TestIndexerMainEntry:
             [sys.executable, "-m", "indexer.index_codebase", "--status"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             cwd=str(fake_home),
             env=env,
             timeout=30,

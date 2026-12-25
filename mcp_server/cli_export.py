@@ -45,6 +45,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from mcp_server.storage.atomic import read_text_tolerant
 
 
 # Tables we always export when target=decisions (and they exist).
@@ -132,7 +133,7 @@ def _roadmap_phase_rows(roadmap_file: Path) -> list[dict[str, Any]] | None:
     if not roadmap_file.is_file():
         return None
     try:
-        raw = yaml.safe_load(roadmap_file.read_text(encoding="utf-8"))
+        raw = yaml.safe_load(read_text_tolerant(roadmap_file))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return None
     if not isinstance(raw, dict):
@@ -310,7 +311,7 @@ def export_decisions_to_path(
                 dir=str(out_path.parent),
             )
             tmp = Path(tmp_name)
-            with os.fdopen(fd, "w") as f:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(f"-- codevira export ({summary['exported_at']})\n")
                 f.write(f"-- source: {graph_db_path}\n")
                 f.write(f"-- target: {target}\n\n")

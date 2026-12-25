@@ -13,6 +13,7 @@ people trust that can destroy data is worse than none at all.
 
 from __future__ import annotations
 
+import sys
 import json
 import subprocess
 from pathlib import Path
@@ -278,9 +279,10 @@ class TestTheCliIsReachable:
         """The prerequisite is `codevira memory undo` existing, not just a
         function that could back one."""
         out = subprocess.run(
-            ["python3", "-m", "mcp_server.cli", "memory", "--help"],
+            [sys.executable, "-m", "mcp_server.cli", "memory", "--help"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             cwd=Path(__file__).resolve().parents[1],
         )
         assert out.returncode == 0, out.stderr
@@ -289,9 +291,10 @@ class TestTheCliIsReachable:
 
     def test_undo_advertises_all_projects(self) -> None:
         out = subprocess.run(
-            ["python3", "-m", "mcp_server.cli", "memory", "undo", "--help"],
+            [sys.executable, "-m", "mcp_server.cli", "memory", "undo", "--help"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             cwd=Path(__file__).resolve().parents[1],
         )
         assert out.returncode == 0, out.stderr

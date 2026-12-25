@@ -66,6 +66,7 @@ def run_codevira(binary: str, args: list[str], cwd: Path, timeout: int = 60):
         cwd=str(cwd),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=timeout,
         env={**os.environ},
     )
@@ -212,6 +213,7 @@ class TestP7Reversible:
             [codevira_bin, "clean", "--help"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=10,
         )
         assert result.returncode != 0, (
@@ -230,6 +232,7 @@ class TestP7Reversible:
             [codevira_bin, "uninstall", "--help"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=10,
         )
         assert result.returncode == 0, (
@@ -307,7 +310,11 @@ def test_codevira_responds_to_version() -> None:
     if not binary:
         pytest.skip("codevira not on PATH")
     result = subprocess.run(
-        [binary, "--version"], capture_output=True, text=True, timeout=10
+        [binary, "--version"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=10,
     )
     assert result.returncode == 0
     assert result.stdout or result.stderr, "--version produced no output at all"

@@ -181,6 +181,7 @@ class TestMarkupSafety:
             [sys.executable, "-m", "mcp_server", "search", "provider"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=20,
             cwd=str(proj),
         )
@@ -196,6 +197,7 @@ class TestCliWiring:
             [sys.executable, "-m", "mcp_server", "search", "--help"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=20,
             cwd=str(_REPO_ROOT),
         )

@@ -40,6 +40,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -202,17 +203,38 @@ def get_loopback_json(
         return None
 
 
+def _listener_socket() -> Any:
+    """An unbound TCP socket with the options the daemon listens with."""
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if sys.platform == "win32":
+        # SO_REUSEADDR on Windows lets two programs listen on one port.
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        # Connections left in TIME_WAIT by a just-stopped daemon must not
+        # read as "port busy".
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    return s
+
+
+def bind_loopback_socket(port: int) -> Any:
+    """A socket bound to 127.0.0.1:port, ours alone. ``OSError`` if taken."""
+    s = _listener_socket()
+    try:
+        s.bind(("127.0.0.1", port))
+    except OSError:
+        s.close()
+        raise
+    return s
+
+
 def loopback_port_free(port: int) -> bool:
     """True if 127.0.0.1:port can be bound right now (nothing is listening).
 
     Bind-and-release, never connect: nothing is sent to whatever owns the port.
     """
-    import socket
-
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    # Same option the daemon itself binds with: connections left in TIME_WAIT
-    # by a just-stopped daemon must not read as "port busy".
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s = _listener_socket()
     try:
         s.bind(("127.0.0.1", port))
         return True

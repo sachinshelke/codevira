@@ -194,7 +194,7 @@ class TestTheRuleHasOneImplementation:
         root = Path(__file__).resolve().parents[1] / "mcp_server"
         offenders = []
         for py in root.rglob("*.py"):
-            for i, raw in enumerate(py.read_text().splitlines(), 1):
+            for i, raw in enumerate(py.read_text(encoding="utf-8").splitlines(), 1):
                 line = prose.sub("", raw).split("#", 1)[0]
                 if not lookup.search(line):
                     continue

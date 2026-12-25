@@ -72,6 +72,7 @@ from mcp_server.storage.reconcile import (  # noqa: E402
     _tokenize,
     negation_disagrees,
 )
+from mcp_server._relpath import to_posix
 
 __all__ = [
     "check_conflict",
@@ -116,6 +117,9 @@ def check_conflict(
         }
 
     from mcp_server.storage import decisions_store
+
+    if file_path:
+        file_path = to_posix(file_path)
 
     # Use FTS5 to narrow the candidate pool (no need to Jaccard-score
     # every decision; only the top-K most-keyword-relevant). This keeps

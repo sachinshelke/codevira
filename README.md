@@ -190,6 +190,34 @@ codevira setup
 codevira engine install-git-hook
 ```
 
+### Windows
+
+Windows support is not in a PyPI release yet, so install from a checkout of this branch:
+
+```powershell
+uv tool install --compile-bytecode .
+```
+
+or, with pipx:
+
+```powershell
+pipx install .
+```
+
+Keep `--compile-bytecode` with uv. Without compiled bytecode every hook takes roughly 0.2 s longer.
+
+You need [Git for Windows](https://git-scm.com/download/win). Claude Code hooks are started
+directly, without a shell, so spaces and non-English characters in your user or project path are
+fine. Re-run `codevira setup` if you set Codevira up before: it replaces the old `bash ...` entries.
+
+Differences from macOS and Linux:
+
+- `codevira daemon install` creates a sign-in task in Task Scheduler. It does not restart a daemon
+  that crashes; the next sign-in or connection does.
+- Files such as the daemon token rely on your user profile's permissions, since Windows has no
+  `0600` file mode. Do not point `CODEVIRA_HOME` at a shared folder.
+- The maintainer release scripts in `scripts/` and `.claude/hooks/` are not ported.
+
 Step 4 is what makes enforcement universal. `codevira init` installs only a `post-commit`
 reindex hook; the **enforcing** `pre-commit` hook is this separate, explicit opt-in.
 
@@ -288,7 +316,7 @@ below is checked by the build, not asserted in this file.
 | FTS5/BM25 decision search | Real-time multi-machine sync — by design local-first; for team sharing, run `codevira init --shared` |
 | Per-project + cross-machine project inventory (`global.db`) | No web UI — use the `codevira://decisions` MCP resource, or `codevira replay --format html` |
 | 36 MCP tools advertised in `tools/list` (37 defined — `refresh_graph` is hidden) + 30 CLI commands + 7 engine policies | The HTTP server (`codevira serve`) is single-project per launch — for daily use, stick with stdio, or use the shared daemon for many projects |
-| Concurrent-safe storage (Posix `fcntl.flock` + Windows sentinel), thread + subprocess + chaos-tested | Windows sentinel fallback is verified in unit tests but not yet load-tested on real Windows |
+| Concurrent-safe storage (Posix `fcntl.flock`, Windows `LockFileEx`), thread + subprocess + chaos-tested | Windows locking is tested on one Windows 11 machine, not under heavy load |
 | Anti-Regression on small `Edit`/`MultiEdit` hunks | Anti-Regression does not yet detect full-file `Write` reverts; accuracy depends on `fix:` commit hygiene |
 
 ---
@@ -512,7 +540,7 @@ The legacy 17-grammar `[all-languages]` pack was removed in v2.2.0 to keep the i
 
 Every on-disk write goes through `mcp_server/storage/atomic.py`: a crash-safe atomic write
 (`mkstemp` + `fsync` + `os.replace`) behind a Posix `fcntl.flock` (with an in-process
-`threading.Lock` first, and a Windows `O_EXCL` sentinel fallback). Appends to the JSONL logs are
+`threading.Lock` first; on Windows the lock is `LockFileEx`). Appends to the JSONL logs are
 line-atomic — concurrent appenders never interleave bytes. Result: two IDEs hitting the same
 project don't race on `manifest.yaml` / `roadmap.yaml` / `AGENTS.md`.
 
@@ -730,7 +758,7 @@ boundaries that *don't* hold, rather than pretending the layering is clean.
 **Good places to start:**
 
 - **Run it in an IDE you use and report what happened.** That's how the support matrix grows.
-- **Windows.** The sentinel-lock fallback is unit-tested but never load-tested on real hardware.
+- **Windows.** Newly supported: reports from other machines, editors and Claude Code versions help most.
 - **Docs.** Anything wrong or slow to find in this README or the [FAQ](https://github.com/sachinshelke/codevira/blob/main/FAQ.md) is a bug — file it.
 
 Channels:

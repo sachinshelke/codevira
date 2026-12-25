@@ -66,6 +66,7 @@ the load-bearing surface.
 
 from __future__ import annotations
 
+from mcp_server._textenc import read_config_text
 import json
 import shutil
 import sys
@@ -73,6 +74,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+
+from mcp_server import claude_hook_entries
 
 
 # =====================================================================
@@ -362,12 +365,14 @@ def _plan_hook_steps() -> list[SetupStep]:
     """One step per Claude Code lifecycle hook + one step for the
     settings.json hook registration.
 
-    Hook scripts go to ``~/.claude/hooks/codevira-<event>.sh``.
+    Hook scripts go to ``~/.claude/hooks/codevira-<event>.sh``. On Windows
+    there are no scripts: Claude Code starts codevira itself (exec form).
     """
     hooks_dir = Path.home() / ".claude" / "hooks"
     steps: list[SetupStep] = []
+    scripts = () if claude_hook_entries.uses_exec_form() else _HOOK_EVENTS
 
-    for event_name, source_filename, _matcher in _HOOK_EVENTS:
+    for event_name, source_filename, _matcher in scripts:
         target = hooks_dir / f"codevira-{source_filename}"
         existed = target.exists()
         steps.append(
@@ -635,9 +640,16 @@ def _install_hook_registrations(step: SetupStep, *, dry_run: bool) -> StepResult
     existing: dict = {}
     if settings_path.exists():
         try:
-            existing = json.loads(settings_path.read_text(encoding="utf-8"))
+            existing = json.loads(read_config_text(settings_path))
             if not isinstance(existing, dict):
                 existing = {}
+        except UnicodeDecodeError:
+            return StepResult(
+                step,
+                False,
+                "failed",
+                error="settings.json is not saved as UTF-8; re-save it and re-run",
+            )
         except (OSError, json.JSONDecodeError):
             # Don't clobber unreadable settings — bail out as a soft fail
             return StepResult(
@@ -649,7 +661,17 @@ def _install_hook_registrations(step: SetupStep, *, dry_run: bool) -> StepResult
         hooks = existing["hooks"] = {}
 
     changed = False
-    for event_name, source_filename, matcher in _HOOK_EVENTS:
+    events = _HOOK_EVENTS
+    if claude_hook_entries.uses_exec_form():
+        from mcp_server.ide_inject import _resolve_command
+
+        changed = claude_hook_entries.apply_exec_form(
+            hooks,
+            [(name, matcher) for name, _script, matcher in _HOOK_EVENTS],
+            *_resolve_command(),
+        )
+        events = ()
+    for event_name, source_filename, matcher in events:
         target_script = (
             Path.home() / ".claude" / "hooks" / f"codevira-{source_filename}"
         )

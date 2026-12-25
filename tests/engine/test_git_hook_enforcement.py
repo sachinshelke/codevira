@@ -17,6 +17,7 @@ decision it was protecting.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -191,7 +192,8 @@ class TestInstaller:
         assert git_hooks.install_hook(repo) == 0
         hook = repo / ".git" / "hooks" / "pre-commit"
         assert hook.is_file()
-        assert hook.stat().st_mode & 0o111, "hook must be executable"
+        if os.name != "nt":  # no executable bit; Git for Windows runs it anyway
+            assert hook.stat().st_mode & 0o111, "hook must be executable"
         assert git_hooks._MARKER in hook.read_text()
 
     def test_is_idempotent(self, repo: Path) -> None:
@@ -259,6 +261,7 @@ class TestWorktreeLayout:
                 cwd=worktree,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 check=True,
             ).stdout.strip()
         )
@@ -287,7 +290,11 @@ class TestRangeEnforcementForCI:
         """Nothing is staged — the violation is already committed on a branch,
         exactly as it arrives in a pull request."""
         base = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
         ).stdout.strip()
         _git(repo, "checkout", "-q", "-b", "feature")
         (repo / "src" / "cache.py").write_text(
@@ -296,7 +303,11 @@ class TestRangeEnforcementForCI:
         _git(repo, "add", "-A")
         _git(repo, "commit", "-q", "-m", "add caching")
         head = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
         ).stdout.strip()
 
         # Index is clean: a --cached evaluation would see nothing at all.
@@ -305,6 +316,7 @@ class TestRangeEnforcementForCI:
             cwd=repo,
             capture_output=True,
             text=True,
+            encoding="utf-8",
         ).stdout.strip()
         assert staged == "", "precondition: nothing staged, this is a range"
 
@@ -315,14 +327,22 @@ class TestRangeEnforcementForCI:
 
     def test_a_clean_range_passes(self, repo: Path) -> None:
         base = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
         ).stdout.strip()
         _git(repo, "checkout", "-q", "-b", "docs")
         (repo / "README.md").write_text("# hello\n")
         _git(repo, "add", "-A")
         _git(repo, "commit", "-q", "-m", "docs")
         head = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
         ).stdout.strip()
         assert git_hooks.evaluate(repo, base=base, head=head) == []
 

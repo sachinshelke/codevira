@@ -13,13 +13,10 @@ from pathlib import Path
 
 from mcp_server import _code_identity
 from mcp_server.paths import cache_dir_for_data_dir, get_data_dir, get_project_root
+from mcp_server.storage import oslock
 from indexer.exclusions import is_excluded_path, walk_project
 from indexer.sqlite_graph import SQLiteGraph
-
-try:
-    import fcntl
-except ImportError:  # Windows
-    fcntl = None  # type: ignore[assignment]
+from mcp_server.storage.atomic import read_text_tolerant
 
 logger = logging.getLogger(__name__)
 
@@ -171,8 +168,7 @@ def _load_config() -> dict:
         try:
             import yaml
 
-            with open(config_path) as f:
-                raw = yaml.safe_load(f) or {}
+            raw = yaml.safe_load(read_text_tolerant(config_path)) or {}
             # config.yaml nests settings under 'project' key
             return raw.get("project", raw)
         except Exception:
@@ -346,7 +342,7 @@ def _get_changed_files(db: SQLiteGraph) -> list[tuple[str, str]]:
         try:
             for p in _iter_source_candidates(watch_path, extensions, skip_dirs):
                 try:
-                    rel_path = str(p.relative_to(root))
+                    rel_path = p.relative_to(root).as_posix()
                     if rel_path in seen_paths:
                         continue
                     seen_paths.add(rel_path)
@@ -402,7 +398,7 @@ def _get_requested_files(file_paths: list[str]) -> list[tuple[str, str]]:
         abs_path = candidate if candidate.is_absolute() else _project_root() / candidate
 
         try:
-            rel_path = str(abs_path.resolve().relative_to(_project_root()))
+            rel_path = abs_path.resolve().relative_to(_project_root()).as_posix()
         except ValueError:
             continue
 
@@ -486,7 +482,7 @@ def index_write_guard(timeout: float | None = None) -> Iterator[bool]:
     its holder dies.
 
     Degrades to the in-process lock alone where file locking is unavailable
-    (Windows, some network filesystems, an unwritable or unresolvable data
+    (some network filesystems, an unwritable or unresolvable data
     dir): the reindex itself reports those, and SQLite still arbitrates.
 
     Args:
@@ -510,8 +506,6 @@ def index_write_guard(timeout: float | None = None) -> Iterator[bool]:
 
 def _open_index_lock() -> int | None:
     """Open this project's index lock file, or None if it can't be locked."""
-    if fcntl is None:
-        return None
     try:
         path = _cache_dir() / "graph" / "index.lock"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -526,15 +520,14 @@ def _take_index_lock(fd: int, timeout: float | None) -> bool:
     deadline = None if timeout is None else time.monotonic() + timeout
     while True:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return True
-        except BlockingIOError:
-            if deadline is not None and time.monotonic() >= deadline:
-                return False
-            time.sleep(_INDEX_LOCK_POLL_SECONDS)
+            if oslock.try_lock(fd):
+                return True
         except OSError as exc:  # this filesystem can't lock
             _watcher_logger.debug("index lock unsupported: %s", exc)
             return True
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
+        time.sleep(_INDEX_LOCK_POLL_SECONDS)
 
 
 def _locked_incremental(
@@ -1520,6 +1513,9 @@ def cmd_bootstrap_roadmap():
 
 
 if __name__ == "__main__":
+    from mcp_server._console import ensure_utf8_streams
+
+    ensure_utf8_streams()
     parser = argparse.ArgumentParser(
         description="Codevira Codebase Indexer (SQLite + ChromaDB + SHA256)"
     )

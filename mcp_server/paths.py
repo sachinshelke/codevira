@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import re
 import subprocess
 import contextlib
@@ -92,11 +93,14 @@ def _current_owner() -> int | None:
     Sync callers (CLI, tests) share the ``None`` owner, which preserves the
     original process-wide pin semantics for them.
     """
+    # No task can be running if nothing has imported asyncio, and importing it
+    # just to ask costs every hook process ~50 ms on Windows.
+    asyncio = sys.modules.get("asyncio")
+    if asyncio is None:
+        return None
     try:
-        import asyncio
-
         task = asyncio.current_task()
-    except (RuntimeError, ImportError):
+    except RuntimeError:
         return None
     return id(task) if task is not None else None
 
@@ -354,15 +358,18 @@ def resolve_request_project(raw: str | None) -> tuple[Path | None, str | None]:
 # ---------------------------------------------------------------------------
 
 #: Markers that identify a project root when walking upward.
-_PROJECT_MARKERS = frozenset(
-    {
-        ".git",
-        "pyproject.toml",
-        "package.json",
-        "go.mod",
-        "Cargo.toml",
-        ".codevira",
-    }
+# Checked in this order, one stat each, on every tool call. Any one marker
+# makes the folder a root, so the order only decides how soon the check stops:
+# ``.codevira`` first (every initialized project has it), then ``.git``. A set
+# here iterated in a per-process random order (string hashing), so the same
+# project cost 1 stat in one process and 6 in the next.
+_PROJECT_MARKERS = (
+    ".codevira",
+    ".git",
+    "pyproject.toml",
+    "package.json",
+    "go.mod",
+    "Cargo.toml",
 )
 
 
@@ -426,6 +433,8 @@ def _get_git_remote_url(project_root: Path) -> str | None:
             ["git", "-C", str(project_root), "remote", "get-url", "origin"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=3,
         )
         if result.returncode == 0:
@@ -464,6 +473,8 @@ def git_tracked_memory_files(project_root: Path) -> list[str]:
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
@@ -489,6 +500,8 @@ def untrack_git_memory_files(project_root: Path) -> list[str]:
             ["git", "-C", str(project_root), "rm", "--cached", "--quiet", *tracked],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
@@ -524,10 +537,13 @@ def _find_project_by_git_remote(remote_url: str | None) -> Path | None:
     #      and between machines.
     # We now require a real store (config.yaml present) and sort by path so the
     # result is stable.
+    # Imported here: storage.atomic imports this module.
+    from mcp_server.storage.atomic import read_text_tolerant
+
     matches: list[Path] = []
     for meta_file in sorted(projects_dir.glob("*/metadata.json")):
         try:
-            meta = json.loads(meta_file.read_text())
+            meta = json.loads(read_text_tolerant(meta_file))
         except (json.JSONDecodeError, OSError):
             continue
         stored = meta.get("git_remote")
@@ -562,6 +578,28 @@ def _find_project_by_git_remote(remote_url: str | None) -> Path | None:
 # ---------------------------------------------------------------------------
 
 
+# Resolved form of each absolute start folder. resolve() is GetFinalPathName on
+# Windows, which costs ~1 ms on some machines, and this runs on every tool
+# call with the same few folders. Relative paths are not cached (they depend
+# on the cwd). Cleared by invalidate_data_dir_cache (set_project_dir, init,
+# migration); bounded so a process that wanders many folders stays small.
+_resolved_start_cache: dict[str, Path] = {}
+_RESOLVED_START_MAX = 64
+
+
+def _resolve_start(start: Path) -> Path:
+    if not start.is_absolute():
+        return start.resolve()
+    key = str(start)
+    hit = _resolved_start_cache.get(key)
+    if hit is None:
+        hit = start.resolve()
+        if len(_resolved_start_cache) >= _RESOLVED_START_MAX:
+            _resolved_start_cache.clear()
+        _resolved_start_cache[key] = hit
+    return hit
+
+
 def _discover_project_root(start: Path) -> Path:
     """Walk upward from *start* to find the nearest project root.
 
@@ -578,9 +616,11 @@ def _discover_project_root(start: Path) -> Path:
     resolved to ``$HOME`` and got refused. The skip lets the walk fall through
     to the real ``start`` directory instead.
     """
-    start = start.resolve()
+    start = _resolve_start(start)
     for candidate in (start, *start.parents):
-        if is_invalid_project_root(candidate) is not None:
+        # Already resolved, so skip the second resolve() (a costly
+        # GetFinalPathName call on Windows; this runs on every tool call).
+        if _invalid_root_reason(candidate, candidate) is not None:
             continue  # never resolve to $HOME / a system top-level
         for marker in _PROJECT_MARKERS:
             if (candidate / marker).exists():
@@ -615,7 +655,7 @@ def _resolve_project_root() -> Path:
         return _discover_project_root(_project_dir_override)
     env_override = os.environ.get(_PROJECT_DIR_ENV)
     if env_override:
-        return _discover_project_root(Path(env_override).resolve())
+        return _discover_project_root(Path(env_override))
     return _discover_project_root(Path.cwd())
 
 
@@ -711,16 +751,41 @@ def is_invalid_project_root(p: Path) -> str | None:
     raw input and return ``None`` only if neither matches; we never want
     to mask weirdness as "valid".
     """
-    candidates: list[Path] = [p]
     try:
-        resolved = p.resolve()
-        candidates.append(resolved)
+        resolved: Path | None = p.resolve()
     except (OSError, RuntimeError):
         resolved = None
+    return _invalid_root_reason(p, resolved)
+
+
+#: (str(Path.home()), its resolved form). Path.home() reads the environment,
+#: so the key notices a changed HOME/USERPROFILE; only the resolve() is saved.
+_home_cache: tuple[str, Path | None] | None = None
+
+
+def _resolved_home() -> Path | None:
+    global _home_cache
     try:
-        home = Path.home().resolve()
+        raw = str(Path.home())
+    except (OSError, RuntimeError):
+        return None
+    cached = _home_cache
+    if cached is not None and cached[0] == raw:
+        return cached[1]
+    try:
+        home: Path | None = Path(raw).resolve()
     except (OSError, RuntimeError):
         home = None
+    _home_cache = (raw, home)
+    return home
+
+
+def _invalid_root_reason(p: Path, resolved: Path | None) -> str | None:
+    """:func:`is_invalid_project_root` with ``p.resolve()`` already done."""
+    candidates: list[Path] = [p]
+    if resolved is not None and resolved != p:
+        candidates.append(resolved)
+    home = _resolved_home()
     if home is not None:
         for cand in candidates:
             if cand == home:
@@ -731,7 +796,64 @@ def is_invalid_project_root(p: Path) -> str | None:
     for cand in candidates:
         if cand in _FORBIDDEN_PROJECT_ROOTS:
             return f"{cand} is a system directory, not a project."
+    if sys.platform == "win32":
+        for cand in candidates:
+            if _is_windows_system_dir(cand, home):
+                return f"{cand} is a system directory, not a project."
     return None
+
+
+_SYSTEM_DIR_VARS = ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData")
+_system_dirs_cache: (
+    tuple[tuple[str | None, ...], tuple[str | None, frozenset[str]]] | None
+) = None
+
+
+def _windows_system_dirs(home: Path | None) -> tuple[str | None, frozenset[str]]:
+    """(normcased SystemRoot, normcased exact system folders), cached per env."""
+    global _system_dirs_cache
+    key = (
+        os.environ.get("SystemRoot"),
+        *(os.environ.get(name) for name in _SYSTEM_DIR_VARS),
+        os.environ.get("SystemDrive", "C:"),
+        str(home) if home is not None else None,
+    )
+    cached = _system_dirs_cache
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    system_root = key[0]
+    exact = [os.environ.get(name) for name in _SYSTEM_DIR_VARS]
+    exact.append(os.environ.get("SystemDrive", "C:") + "\\Users")
+    if home is not None:
+        exact.append(str(home.parent))
+    value = (
+        os.path.normcase(str(Path(system_root))) if system_root else None,
+        frozenset(os.path.normcase(str(Path(v))) for v in exact if v),
+    )
+    _system_dirs_cache = (key, value)
+    return value
+
+
+def _is_windows_system_dir(cand: Path, home: Path | None) -> bool:
+    """Drive and share roots, Windows, Program Files, ProgramData, C:\\Users.
+
+    ``_FORBIDDEN_PROJECT_ROOTS`` lists POSIX paths, which never equal a path
+    with a drive letter, so Windows had no protection at all: a marker or a
+    write at ``C:\\`` made the whole drive one project. Windows paths compare
+    case-insensitively; the ``\\\\?\\`` long-path prefix is dropped first.
+    """
+    text = str(cand)
+    if text.startswith("\\\\?\\") and not text.startswith("\\\\?\\UNC\\"):
+        cand = Path(text[4:])
+    if cand.parent == cand:  # C:\ or \\server\share
+        return True
+    system_root, exact = _windows_system_dirs(home)
+    norm = os.path.normcase(str(cand))
+    if system_root and (
+        norm == system_root or norm.startswith(system_root.rstrip("\\") + "\\")
+    ):
+        return True
+    return norm in exact
 
 
 class ProjectFolderMissingError(ValueError):
@@ -1015,6 +1137,7 @@ def invalidate_data_dir_cache(project_root: Path | None = None) -> None:
     # re-resolves — init/migration/set_project_dir may have moved the root out
     # from under an earlier pin. (Context-scoped since Phase 31.)
     reset_pinned_root()
+    _resolved_start_cache.clear()
     if project_root is None:
         _data_dir_cache.clear()
     else:

@@ -194,8 +194,9 @@ class TestInstallLaunchd:
 
         args = plist["ProgramArguments"]
         assert "--project-dir" in args
-        assert "/tmp/my-project" in args
-        assert plist["WorkingDirectory"] == "/tmp/my-project"
+        expected = str(Path("/tmp/my-project"))
+        assert expected in args
+        assert plist["WorkingDirectory"] == expected
 
     def test_no_project_dir_omits_working_directory(
         self, mock_darwin, mock_plist_path, mock_resolve_command, mock_subprocess
@@ -304,6 +305,8 @@ class TestLaunchdStatus:
             ["launchctl", "list", _PLIST_LABEL],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         )
 

@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from mcp_server.storage.atomic import read_text_tolerant
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +97,8 @@ def list_worktrees(main_root: Path) -> list[ListedWorktree] | None:
             ["git", "-C", str(main_root), "worktree", "list", "--porcelain"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=_GIT_TIMEOUT_S,
             check=False,
         )
@@ -405,7 +408,7 @@ def plan_registry_cleanup(protect_slugs: set[str] | None = None) -> CleanupPlan:
     meta_owner: dict[str, str] = {}
     for slug in memory_dirs:
         try:
-            meta = json.loads((projects_dir / slug / "metadata.json").read_text())
+            meta = json.loads(read_text_tolerant(projects_dir / slug / "metadata.json"))
             if meta.get("original_path"):
                 meta_owner[str(meta["original_path"])] = slug
         except (OSError, ValueError):
@@ -460,7 +463,7 @@ def _write_manifest(plan: CleanupPlan, removed: dict[str, Any]) -> Path | None:
             "kept_dirs": plan.keep_dirs,
             "kept_rows_count": len(plan.keep_rows),
         }
-        path.write_text(json.dumps(body, indent=2, default=str))
+        path.write_text(json.dumps(body, indent=2, default=str), encoding="utf-8")
         return path
     except OSError as exc:
         logger.warning("could not write cleanup manifest: %s", exc)

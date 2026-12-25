@@ -147,7 +147,7 @@ def _live_docs() -> list[Path]:
     docs = [
         p
         for p in sorted((REPO_ROOT / "docs").rglob("*.md"))
-        if not str(p.relative_to(REPO_ROOT)).startswith(_HISTORICAL_PREFIXES)
+        if not p.relative_to(REPO_ROOT).as_posix().startswith(_HISTORICAL_PREFIXES)
     ]
     return docs + [REPO_ROOT / name for name in _ROOT_DOCS]
 
@@ -202,7 +202,7 @@ class TestDocsSubcommandsExist:
 
         for path in _live_docs():
             rel = path.relative_to(REPO_ROOT)
-            for lineno, name in _scan(path.read_text()):
+            for lineno, name in _scan(path.read_text(encoding="utf-8")):
                 if name not in real:
                     violations.append(f"  {rel}:{lineno} — `codevira {name}`")
 
@@ -233,7 +233,7 @@ class TestDocsSubcommandsExist:
             f"only {len(docs)} live docs found — lint is near-vacuous"
         )
 
-        total = sum(len(_scan(p.read_text())) for p in docs)
+        total = sum(len(_scan(p.read_text(encoding="utf-8"))) for p in docs)
         assert total >= 20, (
             f"only {total} `codevira <cmd>` instructions found across "
             f"{len(docs)} docs — the detector is matching almost nothing"
@@ -255,10 +255,11 @@ class TestDocsSubcommandsExist:
         doc = tmp_path / "planted.md"
         doc.write_text(
             "Collect crash logs with `codevira report`.\n\n"
-            "```bash\ncodevira insights\n```\n"
+            "```bash\ncodevira insights\n```\n",
+            encoding="utf-8",
         )
         real = _real_subcommands()
-        dead = [n for _, n in _scan(doc.read_text()) if n not in real]
+        dead = [n for _, n in _scan(doc.read_text(encoding="utf-8")) if n not in real]
         assert dead == ["report", "insights"], (
             f"detector missed a planted dead command; found {dead}"
         )
@@ -266,18 +267,24 @@ class TestDocsSubcommandsExist:
     def test_detector_accepts_a_real_command(self, tmp_path: Path):
         """...and must not fire on a real one (no false positives)."""
         doc = tmp_path / "ok.md"
-        doc.write_text("Run `codevira doctor`.\n\n```bash\n$ codevira status\n```\n")
+        doc.write_text(
+            "Run `codevira doctor`.\n\n```bash\n$ codevira status\n```\n",
+            encoding="utf-8",
+        )
         real = _real_subcommands()
-        assert [n for _, n in _scan(doc.read_text()) if n not in real] == []
+        assert [
+            n for _, n in _scan(doc.read_text(encoding="utf-8")) if n not in real
+        ] == []
 
     def test_removal_prose_is_not_flagged(self, tmp_path: Path):
         """A line documenting a removal is prose, not an instruction."""
         doc = tmp_path / "removed.md"
         doc.write_text(
             "| `codevira clean` | **Removed in 4.0.1** — it now errors "
-            "`invalid choice`. Use `prune` |\n"
+            "`invalid choice`. Use `prune` |\n",
+            encoding="utf-8",
         )
-        assert _scan(doc.read_text()) == []
+        assert _scan(doc.read_text(encoding="utf-8")) == []
 
     def test_removal_heading_covers_its_whole_section(self, tmp_path: Path):
         """A heading that declares a removal puts its section in prose mode.
@@ -292,10 +299,13 @@ class TestDocsSubcommandsExist:
             "|---|---|\n"
             "| `codevira clean --ghosts` | `codevira prune --ghosts` |\n\n"
             "### Something else\n\n"
-            "Run `codevira budget`.\n"
+            "Run `codevira budget`.\n",
+            encoding="utf-8",
         )
         real = _real_subcommands()
-        dead = [(ln, n) for ln, n in _scan(doc.read_text()) if n not in real]
+        dead = [
+            (ln, n) for ln, n in _scan(doc.read_text(encoding="utf-8")) if n not in real
+        ]
         assert [n for _, n in dead] == ["budget"], (
             f"section scoping wrong — expected only the post-section "
             f"`budget` to survive, got {dead}"
@@ -314,9 +324,12 @@ class TestDocsSubcommandsExist:
             "<!-- codevira-lint: historical -->\n\n"
             "```bash\ncodevira register\n```\n\n"
             "## Today\n\n"
-            "```bash\ncodevira register\n```\n"
+            "```bash\ncodevira register\n```\n",
+            encoding="utf-8",
         )
-        dead = [ln for ln, n in _scan(doc.read_text()) if n == "register"]
+        dead = [
+            ln for ln, n in _scan(doc.read_text(encoding="utf-8")) if n == "register"
+        ]
         assert dead == [11], (
             f"marker must exempt only its own section; flagged lines {dead}"
         )

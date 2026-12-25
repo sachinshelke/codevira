@@ -31,6 +31,22 @@ echo "✓ codevira on PATH: $CODEVIRA"
 "$CODEVIRA" --version | sed 's/^/  /'
 echo
 
+# ─── a python3 that runs ────────────────────────────────────────────────
+# On Windows `python3` is often the Microsoft Store placeholder, which is
+# found on PATH but only prints an install hint; Python there is `python`.
+PY=""
+for _py in python3 python; do
+  if command -v "$_py" >/dev/null 2>&1 \
+     && "$_py" -c 'import sys; sys.exit(sys.version_info[0] != 3)' >/dev/null 2>&1; then
+    PY="$_py"
+    break
+  fi
+done
+if [ -z "$PY" ]; then
+  echo "✗ no working python3 (or python) on PATH — G3 cannot read IDE configs."
+  exit 1
+fi
+
 # ─── per-IDE config paths (macOS + Linux) ──────────────────────────────
 declare -a IDE_NAMES
 declare -a IDE_CONFIGS
@@ -62,7 +78,7 @@ for i in "${!IDE_NAMES[@]}"; do
   # (e.g. no CODEVIRA_IDE env / X-Codevira-IDE header), 2 on
   # broken config (parse fail, missing entry). Only 2 is a hard fail
   # for the gauntlet — 1 is a "should reinject after upgrade" warning.
-  result=$(python3 - "$cfg" "$name" <<'EOF'
+  result=$("$PY" - "$cfg" "$name" <<'EOF'
 import json, sys, os
 cfg_path, ide_name = sys.argv[1], sys.argv[2]
 # Empty file → "not configured", which is a soft no-op (some IDEs
@@ -184,7 +200,7 @@ trap 'rm -rf "$TMP_PROJECT" "$TMP_HOME"' EXIT
 mkdir -p "$TMP_PROJECT/.codevira"
 printf 'project:\n  name: g3-smoke\n' > "$TMP_PROJECT/.codevira/config.yaml"
 
-python3 - "$CODEVIRA" "$TMP_PROJECT" "$TMP_HOME" <<'PYEOF'
+"$PY" - "$CODEVIRA" "$TMP_PROJECT" "$TMP_HOME" <<'PYEOF'
 import json, os, subprocess, sys, time
 
 codevira, project, g3_home = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -196,6 +212,14 @@ env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
        # boot+tools/list speed, which does not depend on the machine's own
        # store — so isolating it costs the gate nothing.
        "CODEVIRA_HOME": g3_home}
+# Windows processes need these to start at all: without SYSTEMROOT, Python
+# cannot load its socket provider and asyncio fails on import (WinError
+# 10106). They describe the OS, not codevira's store, so isolation holds.
+if os.name == "nt":
+    for key in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP",
+                "USERPROFILE", "APPDATA", "LOCALAPPDATA"):
+        if key in os.environ:
+            env[key] = os.environ[key]
 
 # No subcommand → MCP stdio server (the path IDEs invoke).
 proc = subprocess.Popen(
@@ -260,6 +284,15 @@ try:
         for f in failures:
             print(f"✗ {f}")
         sys.exit(1)
+except TimeoutError:
+    # Say why the server never answered, not only that it didn't.
+    try:
+        proc.kill()
+        err = proc.stderr.read()[-2000:]
+    except Exception:
+        err = ""
+    print("✗ MCP server did not answer. Its stderr:\n" + (err or "(empty)"))
+    raise
 finally:
     try:
         proc.terminate(); proc.wait(timeout=2)

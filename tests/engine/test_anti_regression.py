@@ -719,6 +719,58 @@ class TestRegistration:
 # =====================================================================
 
 
+class TestMultiEdit:
+    """A MultiEdit's proposed_diff joins every edit into one before/after pair,
+    so deleting a fix's code in one edit is diluted by the others (the joined
+    "after" is no longer empty). Antigravity sends multi-chunk edits often.
+    Each edit must also be judged on its own."""
+
+    def _event(self, edits: list[dict[str, str]]) -> HookEvent:
+        from mcp_server.engine.wiring._diff_envelope import synthesize_proposed_diff
+
+        target = Path("/p/stock.py")
+        tool_input = {"file_path": str(target), "edits": edits}
+        return HookEvent(
+            event_type=EventType.PRE_TOOL_USE,
+            project_root=Path("/p"),
+            tool_name="MultiEdit",
+            tool_input=tool_input,
+            target_file=target,
+            proposed_diff=synthesize_proposed_diff("MultiEdit", tool_input, target),
+        )
+
+    _FIX = {
+        "id": 1,
+        "file_path": "stock.py",
+        "description": "fix: refuse to ship more items than are in stock",
+        "source": "git",
+        "commit_sha": "abc12345abc",
+        "line_start": 0,
+        "line_end": 0,
+    }
+    _GUARD = "if count > qty:\n    raise ValueError('only some in stock')\n"
+
+    def test_deleting_a_fix_in_one_of_several_edits_blocks(self):
+        event = self._event(
+            [
+                {"old_string": "def add_stock", "new_string": "def add_stock"},
+                {"old_string": self._GUARD, "new_string": ""},
+            ]
+        )
+        signals = _FakeSignals(fixes_for={Path("/p/stock.py"): [self._FIX]})
+        assert AntiRegression().evaluate(event, signals).is_blocking()
+
+    def test_several_harmless_edits_still_allowed(self):
+        event = self._event(
+            [
+                {"old_string": "a = 1", "new_string": "a = 2"},
+                {"old_string": "b = 1", "new_string": "b = 2"},
+            ]
+        )
+        signals = _FakeSignals(fixes_for={Path("/p/stock.py"): [self._FIX]})
+        assert not AntiRegression().evaluate(event, signals).is_blocking()
+
+
 class TestEdgeCases:
     def test_fix_with_empty_description_handled(self):
         policy = AntiRegression()
@@ -804,3 +856,69 @@ class TestEdgeCases:
         event = _make_event(target=target, tool_name="Write", proposed_diff=None)
         verdict = policy.evaluate(event, signals)
         assert verdict.is_allowing()
+
+
+class TestQuietRevert:
+    """Undoing a fix without deleting it outright: the condition is edited,
+    or a whole-file write leaves the guard out. The keyword heuristic misses
+    both, because the surrounding code (and its words) stays. The lines the
+    fix commit added are the ground truth."""
+
+    @pytest.fixture
+    def repo(self, tmp_path):
+        from tests.engine._fix_repo import make_fix_repo
+
+        return make_fix_repo(tmp_path / "repo")
+
+    def _verdict(self, repo, tool_name, tool_input):
+        from mcp_server.engine.wiring._diff_envelope import synthesize_proposed_diff
+        from tests.engine._fix_repo import fix_record
+
+        root, sha = repo
+        target = root / "stock.py"
+        tool_input = {"file_path": str(target), **tool_input}
+        event = HookEvent(
+            event_type=EventType.PRE_TOOL_USE,
+            project_root=root,
+            tool_name=tool_name,
+            tool_input=tool_input,
+            target_file=target,
+            proposed_diff=synthesize_proposed_diff(tool_name, tool_input, target),
+        )
+        signals = _FakeSignals(fixes_for={target: [fix_record(sha)]})
+        return AntiRegression().evaluate(event, signals)
+
+    def test_disabling_the_guard_condition_blocks(self, repo):
+        from tests.engine._fix_repo import GUARD
+
+        edit = {
+            "old_string": GUARD,
+            "new_string": GUARD.replace("qty:", "qty and False:"),
+        }
+        assert self._verdict(repo, "Edit", edit).is_blocking()
+
+    def test_a_write_that_leaves_the_guard_out_blocks(self, repo):
+        from tests.engine._fix_repo import BEFORE_FIX
+
+        content = BEFORE_FIX + "\n\ndef restock(qty, n):\n    return qty + n\n"
+        assert self._verdict(repo, "Write", {"content": content}).is_blocking()
+
+    def test_a_write_that_keeps_the_guard_is_allowed(self, repo):
+        from tests.engine._fix_repo import AFTER_FIX
+
+        content = AFTER_FIX + "\n\ndef restock(qty, n):\n    return qty + n\n"
+        assert self._verdict(repo, "Write", {"content": content}).is_allowing()
+
+    def test_editing_code_the_fix_did_not_add_is_allowed(self, repo):
+        edit = {
+            "old_string": "    return qty - count\n",
+            "new_string": "    return max(qty - count, 0)\n",
+        }
+        assert self._verdict(repo, "Edit", edit).is_allowing()
+
+    def test_reindenting_the_guard_is_allowed(self, repo):
+        from tests.engine._fix_repo import GUARD
+
+        indented = "".join("    " + line for line in GUARD.splitlines(keepends=True))
+        edit = {"old_string": GUARD, "new_string": "    if True:\n" + indented}
+        assert self._verdict(repo, "Edit", edit).is_allowing()

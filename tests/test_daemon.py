@@ -38,6 +38,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from mcp_server import _procs
 from mcp_server import paths as paths_mod
 from mcp_server.paths import (
     ProjectNotBoundError,
@@ -78,6 +79,7 @@ class Daemon:
         self.port = info["port"]
         self.info = info
         self.token = token
+        self.output: list[str] = []  # filled by a reader thread
 
     @property
     def url(self) -> str:
@@ -89,6 +91,13 @@ class Daemon:
             h["X-Codevira-Project"] = str(project)
         h.update(extra)
         return h
+
+
+def _assert_mode(path, mode):
+    """Windows has no POSIX mode bits to check; there the ACL of the user's
+    profile folder is what keeps these files private."""
+    if sys.platform != "win32":
+        assert path.stat().st_mode & 0o777 == mode, path.name
 
 
 def _start_daemon(
@@ -106,12 +115,15 @@ def _start_daemon(
     )
     env.pop("CODEVIRA_PROJECT_DIR", None)
     env.update(env_extra or {})
+    # Not sys.executable: in a Windows venv that is a launcher, and the pid in
+    # daemon.json would not be proc.pid.
+    python = _procs.python_executable(env)
     if launcher_body is None:
-        cmd = [sys.executable, "-m", "mcp_server", "daemon", "run", "--port", "0"]
+        cmd = [python, "-m", "mcp_server", "daemon", "run", "--port", "0"]
     else:
         script = tmp / "launcher.py"
-        script.write_text(launcher_body)
-        cmd = [sys.executable, str(script)]
+        script.write_text(launcher_body, encoding="utf-8")
+        cmd = [python, str(script)]
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
@@ -119,6 +131,7 @@ def _start_daemon(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
     )
     info_file = home / "daemon" / "daemon.json"
     deadline = time.time() + 60
@@ -137,6 +150,14 @@ def _start_daemon(
         raise RuntimeError("daemon never wrote daemon.json")
     token = (home / "daemon" / "token").read_text().strip()
     d = Daemon(proc, home, cwd, info, token)
+    # Keep reading the daemon's output. A pipe nobody reads fills (a few KB
+    # on Windows) and the daemon then blocks on its next print, so a test
+    # sees a hang that has nothing to do with the code under test.
+    threading.Thread(
+        target=lambda: d.output.extend(iter(proc.stdout.readline, "")),
+        daemon=True,
+        name="test-daemon-output",
+    ).start()
     # Wait until it actually answers.
     for _ in range(200):
         try:
@@ -656,8 +677,8 @@ class TestListenerAndFiles:
     def test_secret_files_are_private(self, daemon):
         d = daemon.home / "daemon"
         for name in ("token", "daemon.json"):
-            assert (d / name).stat().st_mode & 0o777 == 0o600, name
-        assert d.stat().st_mode & 0o777 == 0o700
+            _assert_mode(d / name, 0o600)
+        _assert_mode(d, 0o700)
         info = json.loads((d / "daemon.json").read_text())
         assert {"pid", "port", "version", "started_at"} <= set(info)
         assert "token" not in json.dumps(info)
@@ -688,6 +709,7 @@ class TestListenerAndFiles:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=60,
         )
         assert r.returncode == 1
@@ -984,6 +1006,7 @@ class TestCli:
             env=dict(os.environ, CODEVIRA_NO_UPDATE_CHECK="1"),
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=60,
         )
         assert r.returncode == 0
@@ -996,6 +1019,7 @@ class TestCli:
             env=dict(os.environ, CODEVIRA_NO_UPDATE_CHECK="1"),
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=60,
         )
         assert r.returncode == 2

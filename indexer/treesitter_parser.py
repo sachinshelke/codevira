@@ -234,7 +234,9 @@ def parse_file(file_path: str, language: str | None = None) -> ParsedFile:
         raise ValueError(f"Failed to load parser for {language}: {e}")
 
     source_bytes = path.read_bytes()
-    source_text = source_bytes.decode("utf-8", errors="replace")
+    # utf-8-sig: a byte-order mark (Windows editors, PowerShell 5.1) would
+    # otherwise start the first line, and so the first symbol's signature.
+    source_text = source_bytes.decode("utf-8-sig", errors="replace")
     source_lines = source_text.splitlines()
 
     tree = parser.parse(source_bytes)
@@ -460,7 +462,7 @@ def get_symbol_source(
             return {"found": False, "error": f"Unsupported extension: {path.suffix}"}
 
     parsed = parse_file(file_path, language)
-    source_text = path.read_text(encoding="utf-8", errors="replace")
+    source_text = path.read_text(encoding="utf-8-sig", errors="replace")
     source_lines = source_text.splitlines()
 
     for sym in parsed.symbols:

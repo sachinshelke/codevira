@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import time
 from pathlib import Path
+from mcp_server.storage.atomic import read_text_tolerant
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ def _should_run_cleanup(data_dir: Path) -> bool:
     if not marker.exists():
         return True
     try:
-        last_run = float(marker.read_text().strip())
+        last_run = float(marker.read_text(encoding="utf-8").strip())
         return (time.time() - last_run) >= _CLEANUP_INTERVAL_SECONDS
     except (ValueError, OSError):
         return True
@@ -63,8 +64,7 @@ def _read_retention_days(data_dir: Path) -> int:
     try:
         import yaml
 
-        with open(config_path) as f:
-            raw = yaml.safe_load(f) or {}
+        raw = yaml.safe_load(read_text_tolerant(config_path)) or {}
         return int(raw.get("logs", {}).get("retention_days", 0))
     except Exception:
         return 0

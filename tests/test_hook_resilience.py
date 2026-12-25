@@ -42,6 +42,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._bash import BASH
+
 
 # Each hook + the event token it dispatches with.
 _HOOKS = [
@@ -82,7 +84,7 @@ def _run_hook(
     fake bin dir comes FIRST so any `command -v codevira` resolves
     to our fake (or returns nothing if the fake bin has no codevira)."""
     hook_path = _hooks_dir() / hook_name
-    bash_path = shutil.which("bash") or "/bin/bash"
+    bash_path = BASH or "/bin/bash"
     env = {
         **os.environ,
         # Fake bin first; system dirs after for bash builtins. We
@@ -99,6 +101,7 @@ def _run_hook(
         input=stdin_payload,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
         timeout=10,
     )
@@ -264,7 +267,7 @@ def test_hook_kill_switch_short_circuits(hook_name, event, tmp_path):
     home = tmp_path / "home"
     home.mkdir()
 
-    bash_path = shutil.which("bash") or "/bin/bash"
+    bash_path = BASH or "/bin/bash"
     env = {
         **os.environ,
         "PATH": f"{fake_bin.parent}:/usr/bin:/bin",
@@ -276,6 +279,7 @@ def test_hook_kill_switch_short_circuits(hook_name, event, tmp_path):
         input="{}",
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
         timeout=5,
     )

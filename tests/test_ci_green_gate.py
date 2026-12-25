@@ -67,7 +67,12 @@ def _run(
     full["PATH"] = f"{bin_dir}:{full['PATH']}"
     full.update(env or {})
     return subprocess.run(
-        ["bash", str(SCRIPT)], cwd=repo, env=full, capture_output=True, text=True
+        ["bash", str(SCRIPT)],
+        cwd=repo,
+        env=full,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
 
 
@@ -90,7 +95,11 @@ def test_green_passes_and_asks_about_this_commit(checkout: Path) -> None:
     r = _run(checkout, [_ci()])
     assert r.returncode == 0, r.stdout
     sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=checkout, capture_output=True, text=True
+        ["git", "rev-parse", "HEAD"],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     ).stdout.strip()
     assert f"--commit {sha}" in (checkout.parent / "args").read_text()
 
@@ -162,7 +171,7 @@ def test_without_gh_it_is_not_a_pass(checkout: Path, tmp_path: Path) -> None:
     bare.mkdir()
     for tool in ("git", "python3", "bash"):
         found = subprocess.run(
-            ["which", tool], capture_output=True, text=True
+            ["which", tool], capture_output=True, text=True, encoding="utf-8"
         ).stdout.strip()
         (bare / tool).symlink_to(found)
     env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
@@ -172,6 +181,7 @@ def test_without_gh_it_is_not_a_pass(checkout: Path, tmp_path: Path) -> None:
         env={**env, "PATH": str(bare)},
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert r.returncode == 2 and "gh" in r.stdout
 
@@ -209,6 +219,7 @@ def test_gauntlet_evidence_line_has_one_argument_per_placeholder(
         ["bash", "-c", 'printf "$@"', "_", m.group(1), *(values[a] for a in args)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
     got = json.loads(out)

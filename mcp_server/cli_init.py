@@ -41,6 +41,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from mcp_server.storage import paths
+from mcp_server.storage.atomic import read_text_tolerant
 
 
 def _read_git_shared(cfg_path: Path) -> bool:
@@ -55,7 +56,7 @@ def _read_git_shared(cfg_path: Path) -> bool:
     try:
         import yaml
 
-        data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+        data = yaml.safe_load(read_text_tolerant(cfg_path))
     except Exception:  # noqa: BLE001 — unreadable config → safe default
         return False
     return bool(isinstance(data, dict) and data.get("git_shared") is True)
@@ -74,7 +75,7 @@ def _set_git_shared(cfg_path: Path) -> None:
     data: dict = {}
     if cfg_path.is_file():
         try:
-            loaded = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+            loaded = yaml.safe_load(read_text_tolerant(cfg_path))
             if isinstance(loaded, dict):
                 data = loaded
         except Exception:  # noqa: BLE001
@@ -386,7 +387,7 @@ def _detect_project_name(project_root: Path) -> str:
             except ModuleNotFoundError:  # Python 3.10 — stdlib tomllib absent
                 import tomli as tomllib  # type: ignore[no-redef]
 
-            data = tomllib.loads(py.read_text())
+            data = tomllib.loads(read_text_tolerant(py))
             name = data.get("project", {}).get("name")
             if name:
                 return str(name)
@@ -398,7 +399,7 @@ def _detect_project_name(project_root: Path) -> str:
         if pkg.is_file():
             import json
 
-            data = json.loads(pkg.read_text())
+            data = json.loads(read_text_tolerant(pkg))
             name = data.get("name")
             if name:
                 return str(name)

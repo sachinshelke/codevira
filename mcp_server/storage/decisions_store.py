@@ -57,6 +57,7 @@ from mcp_server.storage import (
     text as text_util,
     uid as uid_mod,
 )
+from mcp_server._relpath import to_posix
 
 logger = logging.getLogger(__name__)
 
@@ -248,14 +249,26 @@ def _read_merged(project_root: Path | None = None) -> list[dict[str, Any]]:
         stamp = (st.st_mtime_ns, st.st_size)
         cached = _MERGED_CACHE.get(key)
         if cached is not None and cached[0] == stamp:
-            return [dict(r) for r in cached[1]]
+            return [_view(r) for r in cached[1]]
         merged = jsonl_store.read_merged(path)
         _MERGED_CACHE[key] = (stamp, merged)
-        return [dict(r) for r in merged]
+        return [_view(r) for r in merged]
     except OSError:
         # Missing/unreadable store — fall through to the uncached read so
         # the caller sees the same empty-or-error behaviour as before.
-        return jsonl_store.read_merged(path)
+        return [_view(r) for r in jsonl_store.read_merged(path)]
+
+
+def _view(record: dict[str, Any]) -> dict[str, Any]:
+    """A reader's copy of a stored record, with its path spelled with ``/``.
+
+    Records written on Windows by an older version hold backslashes. They are
+    translated here and left as they are on disk.
+    """
+    copy = dict(record)
+    if isinstance(copy.get("file_path"), str):
+        copy["file_path"] = to_posix(copy["file_path"])
+    return copy
 
 
 def get(decision_id: str) -> dict[str, Any] | None:
@@ -300,6 +313,8 @@ def find_restatement(text: str, file_path: str | None = None) -> str | None:
     if not key:
         return None
 
+    if file_path:
+        file_path = to_posix(file_path)
     for rec in reversed(_read_merged()):
         if rec.get("is_superseded") or rec.get("superseded_by"):
             continue
@@ -379,6 +394,9 @@ def record(
             "arguments)",
             sorted(_rec),
         )
+
+    if file_path:
+        file_path = to_posix(file_path)
 
     # Normalize tags: lowercase, strip whitespace, dedup, sort
     # (lowercase normalization is the same rule manifest.incremental_add
@@ -576,7 +594,9 @@ def record_many(
             {
                 "ts": datetime.now(timezone.utc).isoformat(),
                 "session_id": r.get("session_id") or default_session_id(),
-                "file_path": r.get("file_path"),
+                "file_path": to_posix(r["file_path"])
+                if isinstance(r.get("file_path"), str)
+                else r.get("file_path"),
                 "decision": sanitize.scrub_sensitive(text.strip()),
                 "context": sanitize.scrub_sensitive(_context) if _context else _context,
                 "do_not_revert": bool(r.get("do_not_revert", False)),
@@ -667,6 +687,8 @@ def list_all(
     """
     merged = _read_merged(project_root)
     filtered: list[dict[str, Any]] = []
+    if file_pattern:
+        file_pattern = to_posix(file_pattern)
 
     norm_tags_filter = (
         {str(t).strip().lower() for t in tags if str(t).strip()} if tags else None

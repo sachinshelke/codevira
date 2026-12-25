@@ -244,6 +244,7 @@ def _holder(project: Path) -> subprocess.Popen[str]:
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
         cwd=str(REPO),
         env={**os.environ, "PYTHONPATH": str(REPO)},
     )
@@ -318,6 +319,7 @@ class TestAcrossProcesses:
                 [sys.executable, "-c", code, str(project), str(n)],
                 stderr=subprocess.PIPE,
                 text=True,
+                encoding="utf-8",
                 cwd=str(REPO),
                 env={**os.environ, "PYTHONPATH": str(REPO)},
             )

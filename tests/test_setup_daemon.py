@@ -225,14 +225,17 @@ def test_every_client_gets_its_documented_shape(env, monkeypatch):
         }
 
     c = _load(p["claude"])
-    scoped = c["projects"][root]["mcpServers"]
+    # codevira goes under the key Claude Code reads; the user's own servers
+    # and settings stay where they were
+    scoped = c["projects"][ide.claude_project_key(root)]["mcpServers"]
     assert scoped["codevira-proj"] == {
         "type": "http",
         "url": URL,
         "headers": hdr("claude_code"),
     }
     assert (
-        scoped["keepme"] == before["claude"]["projects"][root]["mcpServers"]["keepme"]
+        c["projects"][root]["mcpServers"]["keepme"]
+        == before["claude"]["projects"][root]["mcpServers"]["keepme"]
     )
     # untouched: everything else, incl. the other project and unicode
     assert c["projects"][str(env.other)] == before["claude"]["projects"][str(env.other)]
@@ -277,7 +280,8 @@ def test_new_entry_is_added_when_none_existed(env, monkeypatch):
     _w(claude, {"numStartups": 1})
     _run(True, [env.proj])
     root = str(env.proj)
-    entry = _load(claude)["projects"][root]["mcpServers"]["codevira-proj"]
+    key = ide.claude_project_key(root)
+    entry = _load(claude)["projects"][key]["mcpServers"]["codevira-proj"]
     assert entry["type"] == "http" and entry["headers"]["X-Codevira-Project"] == root
 
 
@@ -294,6 +298,12 @@ def test_antigravity_key_matches_the_stdio_writer(env, monkeypatch):
 
 
 # ── Codex (TOML, edited as text) ───────────────────────────────────────────
+
+
+def _q(path) -> str:
+    """``path`` as it is written inside a TOML basic string (Windows paths
+    have backslashes, which must be escaped there)."""
+    return json.dumps(str(path), ensure_ascii=False)[1:-1]
 
 
 def _codex_before(e) -> str:
@@ -313,7 +323,7 @@ http_headers = {{ "X-Figma-Region" = "us-east-1" }}
 # codevira for proj (stdio, set up by `codevira setup`)
 [mcp_servers.codevira-proj]
 command = "{CMD}"
-args = ["--project-dir", "{e.proj}"]
+args = ["--project-dir", "{_q(e.proj)}"]
 tool_timeout_sec = 90
 
 [mcp_servers.codevira-proj.env]
@@ -321,7 +331,7 @@ CODEVIRA_IDE = "codex"
 
 [mcp_servers.codevira-other]
 command = "{CMD}"
-args = ["--project-dir", "{e.other}"]
+args = ["--project-dir", "{_q(e.other)}"]
 
 [mcp_servers.docs]
 command = "npx"
@@ -333,7 +343,7 @@ instructions = """
 a [mcp_servers.fake] line inside a string
 """
 
-[projects."{e.proj}"]
+[projects."{_q(e.proj)}"]
 trust_level = "trusted"
 '''
 
@@ -359,7 +369,7 @@ def _codex_daemon_block(e, name="codevira-proj"):
         f"[mcp_servers.{name}]\n"
         f'url = "{URL}"\n'
         f'http_headers = {{ "Authorization" = "Bearer {TOKEN}", '
-        f'"X-Codevira-Project" = "{e.proj}", "X-Codevira-IDE" = "codex" }}\n'
+        f'"X-Codevira-Project" = "{_q(e.proj)}", "X-Codevira-IDE" = "codex" }}\n'
     )
 
 
@@ -372,7 +382,7 @@ def test_codex_entry_replaces_only_its_own_table(env, monkeypatch):
     old_block = (
         "[mcp_servers.codevira-proj]\n"
         f'command = "{CMD}"\n'
-        f'args = ["--project-dir", "{env.proj}"]\n'
+        f'args = ["--project-dir", "{_q(env.proj)}"]\n'
         "tool_timeout_sec = 90\n\n"
         "[mcp_servers.codevira-proj.env]\n"
         'CODEVIRA_IDE = "codex"\n'
@@ -573,7 +583,9 @@ def test_codex_token_only_in_user_level_file_with_mode_0600(env, monkeypatch):
     project_codex.parent.mkdir()
     project_codex.write_text('model = "p"\n')
     _run(True, [env.proj])
-    assert TOKEN in cfg.read_text() and (cfg.stat().st_mode & 0o777) == 0o600
+    assert TOKEN in cfg.read_text()
+    if sys.platform != "win32":  # no POSIX mode bits; the profile ACL covers it
+        assert (cfg.stat().st_mode & 0o777) == 0o600
     assert project_codex.read_text() == 'model = "p"\n'
     leaked = [
         str(f)
@@ -597,7 +609,7 @@ def test_codex_reuses_an_existing_entry_name_for_the_project(env, monkeypatch):
     text = (
         "[mcp_servers.codevira-memory]\n"
         f'command = "{CMD}"\n'
-        f'args = ["--project-dir", "{env.proj}"]\n'
+        f'args = ["--project-dir", "{_q(env.proj)}"]\n'
     )
     cfg = _codex_setup(env, monkeypatch, text)
     _run(True, [env.proj])
@@ -691,7 +703,8 @@ def test_revert_without_a_manifest_rewrites_stdio_entries(env, monkeypatch):
     (env.cv / "daemon" / "client-configs.json").unlink()
     _run(False, [env.proj])
     root = str(env.proj)
-    e = _load(p["claude"])["projects"][root]["mcpServers"]["codevira-proj"]
+    key = ide.claude_project_key(root)
+    e = _load(p["claude"])["projects"][key]["mcpServers"]["codevira-proj"]
     assert e["type"] == "stdio" and e["args"] == ["--project-dir", root]
     d = _load(p["desktop"])["mcpServers"]["codevira-proj"]
     assert d["args"] == ["--project-dir", root] and d["command"] == CMD
@@ -814,7 +827,8 @@ def test_token_is_never_written_into_a_project_level_file(env, monkeypatch):
         env.home / ".gemini" / "antigravity" / "mcp_config.json",
     ):
         assert TOKEN in f.read_text()
-        assert (f.stat().st_mode & 0o077) == 0, f
+        if sys.platform != "win32":  # no POSIX mode bits; the profile ACL
+            assert (f.stat().st_mode & 0o077) == 0, f
 
 
 def test_project_level_files_are_not_created(env, monkeypatch):
@@ -832,8 +846,9 @@ def test_all_projects_uses_registrations_not_a_filesystem_scan(env, monkeypatch)
     rc = sd.cmd_setup_daemon(enable=True, all_projects=True)
     assert rc == 0
     servers = _load(p["claude"])["projects"]
-    assert servers[str(env.other)]["mcpServers"]["codevira-other"]["type"] == "http"
-    assert servers[str(env.proj)]["mcpServers"]["codevira-proj"]["type"] == "http"
+    other, proj = (ide.claude_project_key(r) for r in (env.other, env.proj))
+    assert servers[other]["mcpServers"]["codevira-other"]["type"] == "http"
+    assert servers[proj]["mcpServers"]["codevira-proj"]["type"] == "http"
 
 
 # ── cli wiring ─────────────────────────────────────────────────────────────
@@ -844,6 +859,7 @@ def test_cli_flags_parse_and_are_mutually_exclusive():
         [sys.executable, "-m", "mcp_server", "setup", "--daemon", "--no-daemon"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         cwd=REPO,
         env={**os.environ, "CODEVIRA_NO_UPDATE_CHECK": "1"},
     )
@@ -897,6 +913,7 @@ def _connect(project, cv_home, msgs, extra_env=None, timeout=60):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
         env=env,
         cwd=project,
     )
@@ -1109,14 +1126,13 @@ def test_reconcile_after_upgrade_runs_once_per_install(env, monkeypatch):
     sig = {"v": "4.3.0|1|1|1"}
     monkeypatch.setattr("mcp_server._code_identity.signature", lambda: sig["v"])
     # Something reverted one entry by hand: reconcile puts it back.
+    key = ide.claude_project_key(env.proj)
     d = _load(p["claude"])
-    d["projects"][str(env.proj)]["mcpServers"]["codevira-proj"] = _stdio(
-        env.proj, "claude_code"
-    )
+    d["projects"][key]["mcpServers"]["codevira-proj"] = _stdio(env.proj, "claude_code")
     _w(p["claude"], d)
     out = sd.reconcile_after_upgrade()
     assert out is not None and out["files_changed"] >= 1
-    e = _load(p["claude"])["projects"][str(env.proj)]["mcpServers"]["codevira-proj"]
+    e = _load(p["claude"])["projects"][key]["mcpServers"]["codevira-proj"]
     assert e["type"] == "http"
     assert sd.reconcile_after_upgrade() is None  # same install: nothing to do
     sig["v"] = "4.3.1|2|2|2"

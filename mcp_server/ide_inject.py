@@ -15,14 +15,18 @@ v1.6 additions:
 
 from __future__ import annotations
 
+from mcp_server._textenc import read_config_text
 import contextlib
 import contextvars
 import json
 import logging
+import os
 import re
 import shutil
 import sys
 from pathlib import Path
+
+from mcp_server.storage.atomic import replace_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +139,7 @@ def _is_valid_json(path: Path) -> bool:
     try:
         import json
 
-        json.loads(path.read_text(encoding="utf-8"))
+        json.loads(read_config_text(path))
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -161,7 +165,7 @@ def _config_file_proves_install(path: Path) -> bool:
     if not path.is_file():
         return False
     try:
-        text = path.read_text(encoding="utf-8")
+        text = read_config_text(path)
     except (OSError, UnicodeDecodeError) as exc:
         logger.warning("Could not read IDE config %s: %s", path, exc)
         return False
@@ -192,6 +196,8 @@ def _gh_copilot_extension_present() -> bool:
             [gh, "extension", "list"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=2.0,
         )
         return "copilot" in result.stdout.lower()
@@ -236,6 +242,19 @@ def _claude_global_config_path() -> Path:
     return Path.home() / ".claude.json"
 
 
+def claude_project_key(project_root: Path | str) -> str:
+    """The ``~/.claude.json`` ``projects`` key Claude Code looks a project up by.
+
+    Claude Code keys a project by its working directory, spelled with forward
+    slashes on Windows (``C:/DEVLOP/app``). An entry under the backslash
+    spelling is never read: with Claude Code 2.1.319, ``claude mcp list`` run
+    in the project reported no servers until the same entry moved to the
+    forward-slash key. Elsewhere the path is the key as given.
+    """
+    key = str(project_root)
+    return key.replace("\\", "/") if os.name == "nt" else key
+
+
 def _claude_cli_path() -> str | None:
     """Return absolute path to the ``claude`` CLI binary if installed.
 
@@ -258,11 +277,69 @@ def _claude_desktop_config_path() -> Path:
             / "claude_desktop_config.json"
         )
     elif sys.platform == "win32":
-        appdata = Path(sys.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-        return appdata / "Claude" / "claude_desktop_config.json"
+        return _claude_desktop_windows_config_path()
     else:
         # Linux / other
         return Path.home() / ".config" / "Claude" / "claude_desktop_config.json"
+
+
+def _claude_desktop_windows_config_path() -> Path:
+    r"""Pick the config the installed Windows build actually reads.
+
+    The classic installer uses ``%APPDATA%\Claude``. The Microsoft Store build
+    has used ``%LOCALAPPDATA%\Claude-Data\<package family>`` and, earlier, the
+    package's private ``LocalCache``. A config the app already wrote always
+    beats a folder it might write to.
+    """
+    name = "claude_desktop_config.json"
+    home = Path.home()
+    appdata = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+    local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    classic = appdata / "Claude" / name
+
+    store = sorted(
+        d for d in local.glob("Claude-Data/*") if "claude_" in d.name.lower()
+    )
+    written = [d / name for d in store if (d / name).is_file()]
+    if written:
+        return max(written, key=lambda p: p.stat().st_mtime)
+    if classic.is_file():
+        return classic
+    if store:
+        return store[0] / name
+    for package in sorted(local.glob("Packages/*Claude_*/LocalCache/Roaming/Claude")):
+        return package / name
+    return classic
+
+
+def _claude_desktop_write_targets() -> list[Path]:
+    r"""Every Claude Desktop config to write, the one the app reads first.
+
+    Windows can hold both the classic ``%APPDATA%\Claude`` config and a Store
+    build's (after switching installers, or with both installed). Only the
+    installed build's is read, and which one that is cannot be told from the
+    files, so each config that already exists is written. Elsewhere, or when
+    the config path was pointed somewhere else, there is one target.
+    """
+    primary = _claude_desktop_config_path()
+    if sys.platform != "win32":
+        return [primary]
+    name = "claude_desktop_config.json"
+    home = Path.home()
+    appdata = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+    local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    standard = [
+        *sorted(
+            d / name for d in local.glob("Claude-Data/*") if "claude_" in d.name.lower()
+        ),
+        appdata / "Claude" / name,
+        *sorted(
+            d / name for d in local.glob("Packages/*Claude_*/LocalCache/Roaming/Claude")
+        ),
+    ]
+    if primary not in standard:
+        return [primary]
+    return [primary, *(p for p in standard if p != primary and p.is_file())]
 
 
 def _cursor_config_path(project_root: Path) -> Path:
@@ -343,7 +420,7 @@ def _read_json_safe(path: Path) -> dict:
     if not path.exists():
         return {}
     try:
-        text = path.read_text(encoding="utf-8")
+        text = read_config_text(path)
     except (OSError, UnicodeDecodeError) as e:
         logger.warning("Could not read %s: %s", path, e)
         return {}
@@ -387,8 +464,13 @@ def _write_json_safe(path: Path, data: dict) -> None:
     # survives untouched.
     if path.exists():
         try:
-            existing_text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            existing_text = read_config_text(path)
+        except UnicodeDecodeError as e:
+            raise ConfigUnreadableError(
+                f"refusing to overwrite {path}: it is not saved as UTF-8 ({e}). "
+                f"Re-save it as UTF-8, then re-run."
+            )
+        except OSError:
             existing_text = ""
         if existing_text.strip():
             try:
@@ -416,7 +498,7 @@ def _write_json_safe(path: Path, data: dict) -> None:
             f.write(payload)
             f.flush()
             os.fsync(f.fileno())  # force kernel pages to disk before rename
-        tmp.replace(path)  # atomic on POSIX
+        replace_with_retry(tmp, path)  # atomic; waits out Windows handles
         # Verify-after-write: re-read and assert. If something else clobbered
         # the file between our rename and now, this catches it.
         try:
@@ -1061,8 +1143,7 @@ def _inject_claude_desktop(
       - Does NOT support 'cwd' — must use '--project-dir' arg
       - Requires the FULL absolute binary path (not just 'codevira')
     """
-    config_path = _claude_desktop_config_path()
-    existing = _read_json_safe(config_path)
+    targets = _claude_desktop_write_targets()
 
     # Always use --project-dir for Claude Desktop (no cwd support)
     server_config = _build_server_config(
@@ -1085,9 +1166,12 @@ def _inject_claude_desktop(
     from mcp_server.register_all import slug
 
     server_name = slug(str(project_root))
-    merged = _merge_mcp_config(existing, server_name, server_config)
-    _write_json_safe(config_path, merged)
-    return str(config_path)
+    for config_path in targets:
+        merged = _merge_mcp_config(
+            _read_json_safe(config_path), server_name, server_config
+        )
+        _write_json_safe(config_path, merged)
+    return str(targets[0])
 
 
 def _inject_cursor(project_root: Path, cmd_path: str, python_exe: str) -> str | None:
@@ -1269,7 +1353,7 @@ def inject_scoped_claude_code(
     Desktop paths register (D00012C / v3.7.1 fix B); this brings Claude Code in
     line and REUSES ``register_all``'s entry builder so the two cannot drift.
     """
-    from mcp_server.register_all import _named_entry, slug
+    from mcp_server.register_all import _named_entry, _same, slug
 
     config_path = _claude_global_config_path()
 
@@ -1305,18 +1389,36 @@ def inject_scoped_claude_code(
 
     # 2. Write the pinned per-project entry (replacing any stale codevira* for
     #    this project). One MCP per project, hard-bound to its --project-dir.
+    #    The entry goes under the key Claude Code reads (claude_project_key);
+    #    codevira entries under any other spelling of this project's path
+    #    (written before that fix) are invisible to Claude Code and removed.
     root = str(project_root)
-    proj = data.setdefault("projects", {}).setdefault(root, {})
-    servers = proj.setdefault("mcpServers", {})
-    if any(
-        (k == "codevira" or k.startswith("codevira-")) and _would_downgrade(v, {})
-        for k, v in servers.items()
-    ):
+    key = claude_project_key(root)
+    projects = data.setdefault("projects", {})
+    if not isinstance(projects.get(key), dict):
+        projects[key] = {}
+    if not isinstance(projects[key].get("mcpServers"), dict):
+        projects[key]["mcpServers"] = {}
+    maps = [
+        pdata["mcpServers"]
+        for p, pdata in projects.items()
+        if (p == key or _same(p, root))
+        and isinstance(pdata, dict)
+        and isinstance(pdata.get("mcpServers"), dict)
+    ]
+
+    def _ours(k: str) -> bool:
+        return k == "codevira" or k.startswith("codevira-")
+
+    if any(_ours(k) and _would_downgrade(v, {}) for m in maps for k, v in m.items()):
         # Already on the shared daemon: keep it, write nothing.
         return str(config_path)
-    for k in [k for k in servers if k == "codevira" or k.startswith("codevira-")]:
-        servers.pop(k, None)
-    servers[slug(root)] = _named_entry(cmd_path, python_exe, root, "claude_code")
+    for m in maps:
+        for k in [k for k in m if _ours(k)]:
+            m.pop(k, None)
+    projects[key]["mcpServers"][slug(root)] = _named_entry(
+        cmd_path, python_exe, root, "claude_code"
+    )
 
     _write_json_safe(config_path, data)
     return str(config_path)
@@ -1382,6 +1484,8 @@ def _claude_cli_add_codevira(
             [cli, "mcp", "remove", "codevira", "-s", "user"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
         )
         # Now add fresh.
@@ -1389,6 +1493,8 @@ def _claude_cli_add_codevira(
             cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
         )
         if result.returncode != 0:
@@ -1427,8 +1533,7 @@ def inject_global_claude_desktop(cmd_path: str, python_exe: str) -> str | None:
     but ``_mcp_config_path_for()`` had no case for ``claude_desktop``,
     so the wizard silently skipped it.
     """
-    config_path = _claude_desktop_config_path()
-    existing = _read_json_safe(config_path)
+    targets = _claude_desktop_write_targets()
 
     is_python_fallback = cmd_path == python_exe
     # v3.1.0 M1: origin.ide stamp included in the literal so mypy
@@ -1447,9 +1552,12 @@ def inject_global_claude_desktop(cmd_path: str, python_exe: str) -> str | None:
             "env": {"CODEVIRA_IDE": "claude_desktop"},
         }
 
-    merged = _merge_mcp_config(existing, "codevira", server_config)
-    _write_json_safe(config_path, merged)
-    return str(config_path)
+    for config_path in targets:
+        merged = _merge_mcp_config(
+            _read_json_safe(config_path), "codevira", server_config
+        )
+        _write_json_safe(config_path, merged)
+    return str(targets[0])
 
 
 def inject_global_cursor(cmd_path: str, python_exe: str) -> str | None:

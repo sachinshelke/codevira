@@ -59,6 +59,7 @@ def _child_global_home(env: dict[str, str]) -> str:
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert out.returncode == 0, out.stderr
     return out.stdout.strip().splitlines()[-1]
@@ -75,6 +76,7 @@ class TestItCrossesTheProcessBoundary:
     def test_a_subprocess_without_it_uses_the_default(self, tmp_path: Path) -> None:
         env = {k: v for k, v in os.environ.items() if k != paths.GLOBAL_HOME_ENV}
         env["HOME"] = str(tmp_path)
+        env["USERPROFILE"] = str(tmp_path)  # what Windows reads
         assert _child_global_home(env) == str(tmp_path / ".codevira")
 
     def test_the_suite_itself_is_isolated(self) -> None:

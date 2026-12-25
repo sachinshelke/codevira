@@ -761,13 +761,14 @@ class TestRegistration:
         """
         from pathlib import Path
 
-        cli_src = (
-            Path(__file__).resolve().parents[2] / "mcp_server" / "cli.py"
-        ).read_text()
-        # Both the import AND the call must be present in the engine handler.
-        assert "register_default_policies" in cli_src, (
-            "cli.py must call register_default_policies in `engine handle`"
+        pkg = Path(__file__).resolve().parents[2] / "mcp_server"
+        cli_src = (pkg / "cli.py").read_text(encoding="utf-8")
+        runner_src = (pkg / "hook_runner.py").read_text(encoding="utf-8")
+        # `engine handle` registers through the helper `engine hook` shares.
+        assert "register_policies()" in cli_src, (
+            "cli.py must call register_policies in `engine handle`"
         )
+        assert "register_default_policies()" in runner_src
 
     def test_hero_4_fires_through_engine_dispatch(self, tmp_path):
         """Week-5 R5-redo found a runner-vs-policy signature mismatch:

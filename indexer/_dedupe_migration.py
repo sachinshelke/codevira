@@ -30,6 +30,7 @@ the hot ``global_db.py`` file.
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 from pathlib import Path
 
@@ -69,7 +70,7 @@ def dedupe_projects_by_git_remote(conn: sqlite3.Connection) -> int:
         # storage_prefix is the parent of project data dirs:
         # ~/.codevira/projects/  — any registered path starting with this is a
         # storage path; anything else is canonical.
-        storage_prefix = str(Path(get_global_home()).resolve() / "projects") + "/"
+        storage_prefix = str(Path(get_global_home()).resolve() / "projects") + os.sep
     except Exception:
         # In some test/init contexts the helper isn't importable —
         # fall back to "keep most-recent" without the canonical heuristic.

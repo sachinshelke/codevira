@@ -157,9 +157,9 @@ def resolve_from_edit(
 
     # The graph keys files project-relative.
     try:
-        rel = str(Path(file_path))
+        rel = Path(file_path).as_posix()
         if Path(file_path).is_absolute() and project_root:
-            rel = str(Path(file_path).relative_to(project_root))
+            rel = Path(file_path).relative_to(project_root).as_posix()
     except ValueError:
         rel = str(file_path)
 

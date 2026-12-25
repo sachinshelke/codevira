@@ -7,6 +7,65 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [Unreleased]
+
+**Windows works.** Earlier versions crashed on first run, every Claude Code hook failed, and
+memory could be written to the wrong place or without a lock.
+
+### Fixed (Windows)
+
+- `init`, `setup` and `doctor` no longer crash when output is captured on a cp1252 console.
+- Tool calls no longer hang: a `git` started by the MCP server could inherit the pipe the
+  server was reading and never return (`get_session_context` was one such call).
+- Claude Code hooks run: they are registered without a shell, so spaces in paths are safe.
+  Run `codevira setup` again to replace the old entries.
+- `C:\`, `C:\Windows`, `Program Files` and `C:\Users` are refused as project folders.
+- File locks use the OS lock and are released if a process dies; atomic saves retry while
+  another program holds the file.
+- Stored paths use `/`, so decisions, the code graph and fix history match across tools.
+- Every text file and pipe is read and written as UTF-8; files an older run saved in the ANSI
+  code page are still read.
+- The shared daemon starts, stops and restarts, including from virtualenv, pipx and uv installs.
+- Duplicate-project cleanup no longer prefers the internal storage entry over the real project.
+- `register-all` skips git worktrees and temporary folders.
+- Shell scripts are checked out with LF line endings.
+- The git commit guard now blocks changes to locked files with non-English names (any platform).
+- Editor configs and Claude Code settings saved with a byte-order mark are read. One that is
+  not UTF-8 is left alone; before, an editor config like that was overwritten (any platform).
+- Configs saved as UTF-16 (Windows PowerShell 5.1's default) are read and written back as UTF-8.
+- Every Claude Desktop config on the machine is written (classic, Microsoft Store, `Claude-Data`).
+- Hook input that starts with a byte-order mark is parsed; before, a locked edit got through.
+- Source files saved with a byte-order mark are indexed (Python and every tree-sitter language).
+- Antigravity edits carry their old and new text to the engine, so anti-regression fires there.
+- `codevira daemon stop` asks the daemon again before killing it.
+- The daemon's log check no longer prints a warning every few seconds when the log is missing.
+- The per-call project check stays under 1 ms where `realpath` is slow.
+- The release hook and its tests run on Windows (Git Bash, `python` when `python3` is the Store stub).
+
+### Fixed (any platform)
+
+- Anti-regression now blocks an edit or a whole-file write that removes or disables a line a
+  `fix:` commit added (e.g. `if x:` → `if False and x:`), not only deleting the fix outright.
+- Anti-regression judges each part of a multi-part edit, so one part can't hide a deleted fix.
+- A `fix:` commit touching several files is recorded for each file.
+- A blocked Claude Code edit no longer ends Claude's turn (`continue: false` was sent with the deny).
+- `init --dry-run` writes nothing.
+- `get_playbook` reads task types promoted with `promote_skill_to_playbook`.
+
+### Added
+
+- `codevira daemon install` creates a Task Scheduler sign-in task on Windows. It runs the new
+  `codevira daemon supervise`, which restarts the daemon after a crash and stops with `daemon stop`.
+- Setup finds the Claude Desktop config used by the Microsoft Store build.
+- A Windows job in CI.
+
+### Changed
+
+- Hooks load less on every platform (no `asyncio` or unused YAML support).
+- Fix history lists the newer of two same-instant fixes first.
+
+---
+
 ## [4.3.0] — 2026-11-30
 
 **Upgrade: this release stops codevira losing memory without telling you.**

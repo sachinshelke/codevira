@@ -529,6 +529,7 @@ class TestSubprocessWiring:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
         # Either 0 (clean) or 1 (something failed); both legit.
@@ -545,6 +546,7 @@ class TestSubprocessWiring:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
         assert result.returncode == 0

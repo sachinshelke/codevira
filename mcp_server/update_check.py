@@ -150,12 +150,14 @@ def _spawn_refresh() -> None:
     try:
         import subprocess
 
+        from mcp_server import _procs
+
         subprocess.Popen(  # noqa: S603 — fixed argv, our own interpreter
             [sys.executable, "-m", "mcp_server.update_check"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
+            **_procs.detached_popen_kwargs(),
         )
     except Exception:  # noqa: BLE001
         pass

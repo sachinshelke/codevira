@@ -182,11 +182,12 @@ class TestBlockSchemaConformance:
         )
         assert rc == 2
         payload = json.loads(stdout)
-        # Legacy fields still present
-        assert payload["continue"] is False
-        assert "nope, not allowed" in payload["stopReason"]
-        # Modern fields also present
+        # A denied tool call must not end the turn: the AI reads the reason
+        # and can adjust. continue:false would stop Claude outright.
+        assert payload.get("continue") is not False
+        assert "stopReason" not in payload
         hso = payload.get("hookSpecificOutput", {})
+        assert "nope, not allowed" in hso.get("permissionDecisionReason", "")
         assert hso.get("hookEventName") == "PreToolUse"
         assert hso.get("permissionDecision") == "deny"
         assert "nope, not allowed" in hso.get("permissionDecisionReason", "")
@@ -303,8 +304,8 @@ class TestStopBlockSchemaConformance:
             monkeypatch,
         )
         payload = json.loads(stdout)
-        assert payload["continue"] is False
-        assert "denied" in payload["stopReason"]
+        assert payload.get("continue") is not False
+        assert "denied" in payload["hookSpecificOutput"]["permissionDecisionReason"]
         assert "decision" not in payload
         assert rc == 2
 
@@ -451,3 +452,35 @@ class TestMalformedInputFailsOpenVisibly:
         monkeypatch.setattr(sys, "stdout", out)
         assert claude_code_hooks.handle("PreToolUse") == 0
         assert json.loads(out.getvalue())["continue"] is True
+
+
+def test_a_blocked_edit_does_not_end_the_turn(tmp_path, monkeypatch):
+    """PreToolUse deny blocks the one tool call and tells the AI why. Adding
+    continue:false told Claude Code to stop entirely, so after any veto the
+    agent ended its turn without saying what happened or trying another way."""
+
+    class Blocker(Policy):
+        name = "blocker"
+        handles = (EventType.PRE_TOOL_USE,)
+
+        def evaluate(self, event):
+            return PolicyVerdict.block("locked by D000001")
+
+    register_policy(Blocker())
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    rc, stdout, stderr = _run_handler(
+        "PreToolUse",
+        {
+            "session_id": "s1",
+            "cwd": str(proj),
+            "tool_name": "Edit",
+            "tool_input": {"file_path": str(proj / "x.py")},
+        },
+        monkeypatch,
+    )
+    payload = json.loads(stdout)
+    assert rc == 2  # still blocked on every Claude Code version
+    assert payload.get("continue") is not False
+    assert payload["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "locked by D000001" in stderr

@@ -28,11 +28,13 @@ from pathlib import Path
 
 import pytest
 
+from tests._bash import BASH
+
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "check_real_ide_smoke.sh"
 
 pytestmark = pytest.mark.skipif(
-    shutil.which("codevira") is None or not SCRIPT.exists(),
+    shutil.which("codevira") is None or not SCRIPT.exists() or BASH is None,
     reason="G3 drives the installed `codevira` binary and its own script; "
     "the sdist ships tests/ but not scripts/, so both must be checked",
 )
@@ -66,11 +68,12 @@ def _run_g3(home: Path) -> subprocess.CompletedProcess:
     env = {**os.environ, "HOME": str(home)}
     env.pop("CODEVIRA_HOME", None)  # the point is that the SCRIPT sets it
     proc = subprocess.run(
-        ["bash", str(SCRIPT)],
+        [BASH, str(SCRIPT)],
         cwd=REPO,
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=180,
     )
     # Guard against the vacuous pass. "No rows leaked" is also true when

@@ -14,9 +14,10 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 import time
 from pathlib import Path
+
+from mcp_server import _procs
 
 DEFAULT_PORT = 7117
 HOST = "127.0.0.1"
@@ -85,14 +86,15 @@ def ensure_running(wait_s: float = 20.0) -> bool:
         return True
     if os.environ.get("CODEVIRA_DAEMON_NO_AUTOSTART"):
         return False
+    env = dict(os.environ)
     try:
         subprocess.Popen(
-            [sys.executable, "-m", "mcp_server", "daemon", "run"],
+            [_procs.python_executable(env), "-m", "mcp_server", "daemon", "run"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            env=dict(os.environ),
+            env=env,
+            **_procs.detached_popen_kwargs(),
         )
     except OSError:
         return False

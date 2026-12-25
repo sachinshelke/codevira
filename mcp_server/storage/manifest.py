@@ -30,8 +30,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from mcp_server.storage import jsonl_store
 
 _SCHEMA_VERSION = 1
@@ -53,6 +51,8 @@ def load(path: Path) -> dict[str, Any]:
     """Load manifest from ``path``. Returns empty manifest if missing."""
     if not path.is_file():
         return _empty_manifest()
+    import yaml  # deferred: decisions_store imports this module in every hook
+
     try:
         with open(path, encoding="utf-8") as fh:
             data = yaml.safe_load(fh) or {}
@@ -82,6 +82,8 @@ def save(path: Path, manifest: dict[str, Any]) -> None:
     inlined the same pattern (per-write unique tmp + fsync + rename);
     round-3 consolidated four such copies into the helper.
     """
+    import yaml
+
     from mcp_server.storage import atomic
 
     manifest["generated_at"] = datetime.now(timezone.utc).isoformat()

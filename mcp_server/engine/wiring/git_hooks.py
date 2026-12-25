@@ -84,7 +84,13 @@ _DEFAULT_MODE = "block"
 def _run(args: list[str], cwd: Path) -> str:
     try:
         r = subprocess.run(
-            args, cwd=str(cwd), capture_output=True, text=True, timeout=10
+            args,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
         )
         return r.stdout if r.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
@@ -137,17 +143,18 @@ def staged_files(
     indistinguishable from "nothing was locked". The caller says so on
     stderr.
     """
+    # -z: raw names. By default git quotes and escapes any non-ASCII name, which
+    # then matches no decision and the change slips through.
+    cmd = ["git", "diff", "--name-only", "-z", "--diff-filter=d"]
     if base and head:
         # Two-dot: exactly what changed between the two endpoints. The caller
         # supplies a merge-base for `base` when it wants PR semantics.
-        cmd = ["git", "diff", "--name-only", "--diff-filter=d", base, head]
+        cmd += [base, head]
     else:
-        cmd = ["git", "diff", "--cached", "--name-only", "--diff-filter=d"]
+        cmd.append("--cached")
     out = _run(cmd, project_root)
     files = [
-        ln.strip()
-        for ln in out.splitlines()
-        if ln.strip() and Path(ln.strip()).suffix in _TEXT_SUFFIXES
+        name for name in out.split("\0") if name and Path(name).suffix in _TEXT_SUFFIXES
     ]
     return files[:_MAX_FILES], max(0, len(files) - _MAX_FILES)
 
